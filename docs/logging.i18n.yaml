@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for logging.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/logging.md
+/desktop-logging:
+  en: 1e27ca81fd8f2bbc
+  zh: d7d5dadf2ee40698
+/desktop-logging/data-flow:
+  en: 7886b7841ded7b96
+  zh: dae364e24de0c879
+/desktop-logging/record-format:
+  en: 6f70893722c09bda
+  zh: e2cca29487bbac42
+/desktop-logging/retention-and-redaction:
+  en: 39f814ec9985ef3b
+  zh: fcd578a16a35d319
+/desktop-logging/upload:
+  en: 8f82788be51293ac
+  zh: f4d14685c2c97e76
+/desktop-logging/configuration:
+  en: 584e8c297d0e7438
+  zh: e2b5e1dd63c94f57
+/desktop-logging/user-facing-entry-points:
+  en: bb58f4b3a742b014
+  zh: e86f57064bf49779
+/desktop-logging/immediate-installer-log-upload-windows:
+  en: d3480941efd03871
+  zh: 90e2f9782f710bb5
+/desktop-logging/privacy-summary:
+  en: 285f1607d6655009
+  zh: ccc0dbe313bda7ea
+/desktop-logging/code-map:
+  en: 5d11cf2399f3e4cb
+  zh: f538d60c4acee13a

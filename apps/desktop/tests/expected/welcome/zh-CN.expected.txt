@@ -1,0 +1,7 @@
+HeyBuddy
+HeyBuddy
+登录 HeyBuddy
+请使用公司OA账号登录
+登录名 [text]
+密码 [password]
+登录 [disabled]

@@ -1,0 +1,10 @@
+{"type":"session","version":4,"id":"{{session:1}}","createdAt":1789027200000,"cwd":"{{cwd}}","isSeeded":false,"delegationDepth":0}
+{"type":"turn/start","data":{"turn":1}}
+{"type":"user/message","data":{"role":"user","content":[{"type":"text","text":"Review the OA item."}],"source":{"kind":"user"},"id":"{{message:1}}"},"surfaceOp":"append"}
+{"type":"session/title","data":{"title":"OA confirmation","messageSeqs":[1],"source":{"kind":"fallback"}}}
+{"type":"step/start","data":{"turn":1,"step":1}}
+{"type":"assistant/message","surfaceOp":"append","data":{"turn":1,"step":1,"message":{"role":"assistant","content":[{"type":"tool-call","id":"oa-call","name":"oa_request_confirmation","arguments":"{}"}],"source":{"kind":"model","provider":"fixture","model":"fixture"},"id":"{{message:2}}"},"stream":[]}}
+{"type":"tool/call","data":{"turn":1,"step":1,"callId":"oa-call","name":"oa_request_confirmation","arguments":"{}"}}
+{"type":"tool/result","surfaceOp":"append","data":{"turn":1,"step":1,"message":{"role":"tool","toolCallId":"oa-call","content":[{"type":"text","text":"{\"request\":{\"status\":\"awaiting_confirmation\",\"item_id\":\"sample\",\"subject\":\"Sample document\",\"analysis\":\"Review the document.\",\"comment\":\"\",\"material_fingerprint\":\"sample-fingerprint\",\"available_actions\":[\"have_read\"],\"review\":{\"body\":{},\"comments\":[],\"attachments\":[{\"filename\":\"sample.pdf\",\"file_url\":\"fixture://sample.pdf\",\"access_allowed\":true}]}}}"}],"isError":false,"source":{"kind":"tool","callId":"oa-call"},"id":"{{message:3}}"}}}
+{"type":"step/end","data":{"turn":1,"step":1}}
+{"type":"turn/end","data":{"turn":1,"reason":{"kind":"completed"}}}

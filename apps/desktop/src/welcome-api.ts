@@ -1,0 +1,67 @@
+/** Operations available to the isolated native welcome renderer. */
+
+import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { ProductEventMap } from '@deepseek-ai/dsh-client-product-analytics/types'
+import type { DesktopLocale } from './locale.ts'
+
+/** Private native welcome channels, installed only while its window exists. */
+export const WELCOME_IPC = {
+  signIn: 'dsh-welcome:sign-in',
+  analytics: 'dsh-welcome:analytics',
+  analyticsEnabled: 'dsh-welcome:analytics-enabled',
+  state: 'dsh-welcome:state',
+  takeNotice: 'dsh-welcome:take-notice',
+} as const
+
+/** One direct password submission outcome; the refusal message renders beside
+ * the form. `provisioned` reports whether the model gateway was configured by
+ * this sign-in — the welcome window closes either way and the Models page
+ * surfaces an incomplete provisioning with its automatic retry. */
+export type WelcomeSignInResult =
+  | { readonly ok: true; readonly provisioned: boolean }
+  | { readonly ok: false; readonly message: string }
+
+/** One-time notification retained by the main process until Welcome receives it. */
+export type WelcomeNotice = 'session-expired'
+
+type WelcomeEventName = 'auth_page_view' | 'auth_page_click' | 'api_key_save_click'
+
+/** Host-owned operations used by the welcome window. */
+export interface WelcomeOperations {
+  /** @param eventName - allowed welcome event. @param attributes - approved fields without credentials. */
+  analytics?<K extends WelcomeEventName>(eventName: K, attributes: ProductEventMap[K]): Promise<void>
+  /** @returns the Host's current effective collection policy. */
+  analyticsEnabled(): Promise<boolean>
+  /** @returns the pending notification, clearing it before another renderer can receive it. */
+  takeNotice(): Promise<WelcomeNotice | undefined>
+  /**
+   * Submit one OA password login through the account provider.
+   * @param loginName - account login name.
+   * @param password - account password.
+   * @returns success, or the server's refusal message.
+   */
+  signIn(loginName: string, password: string): Promise<WelcomeSignInResult>
+}
+
+/** The renderer receives localized copy, the sign-in action, and safe account snapshots. */
+export type WelcomeApi = DesktopLocale & WelcomeOperations & {
+  /** @param listener - safe account snapshot recipient. @returns subscription disposer. */
+  onAccountState(listener: (state: AccountView) => void): () => void
+}
+
+/** Authentication facts supplied at cold start or after a completed sign-out. */
+export interface WelcomeAuthentication {
+  readonly loggedIn: boolean
+  /** False skips the native welcome gate when no password-login backend is bundled. */
+  readonly authConfigured?: boolean
+}
+
+/**
+ * Decide whether a startup or sign-out requires the welcome entry.
+ * @param authentication - current account facts.
+ * @returns true when authentication is configured and no account grant is stored.
+ */
+export function needsWelcome(authentication: WelcomeAuthentication): boolean {
+  if (authentication.authConfigured === false) return false
+  return !authentication.loggedIn
+}

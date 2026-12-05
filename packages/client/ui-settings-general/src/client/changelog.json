@@ -1,0 +1,414 @@
+[
+  {
+    "version": "1.0.39",
+    "date": "2026-12-04",
+    "notes": {
+      "zh": [
+        "OA 待办详情展示结构化字段、子表、正文和审批意见，空内容自动隐藏",
+        "OA 附件支持预览与另存为，下载后校验完整性再打开",
+        "法务、财务待办并入 OA 面板，「全部」数量汇总所有队列，详情内可直接发起 AI 辅助审批",
+        "确认框点击「已阅」或「同意」即可一键提交，「回退」仍需二次确认",
+        "审批提交完成后，助手会在当前会话反馈最终处理结果；结果不确定时提示到 OA 核对",
+        "修复已读状态切换或表单信息变化后审阅材料被误判过期，以及部分附件无法绑定的问题"
+      ],
+      "en": [
+        "OA task details show structured fields, child tables, body text, and approval comments, hiding empty sections",
+        "OA attachments support preview and Save As, with integrity checks before opening",
+        "Legal and finance queues are merged into the OA panel, the All count covers every queue, and assisted approval can start from the detail view",
+        "In the confirmation composer, Read or Agree submits in one click; Return still requires a second confirmation",
+        "After an approval is submitted, the assistant reports the final result in the current session and prompts you to check OA when the outcome is uncertain",
+        "Fixed review materials being treated as stale after read-state or form metadata changes, and some attachments failing to bind"
+      ]
+    }
+  },
+  {
+    "version": "1.0.38",
+    "date": "2026-11-25",
+    "notes": {
+      "zh": [
+        "OA 待办新增 AI 辅助审批：选中待办后助手读取单据并给出审阅意见，确认后完成办理",
+        "审批确认以持久卡片呈现，应用重启不丢失；附件需显式打开核对，与提交办理分开",
+        "修复待办数量为 0 时侧边栏仍显示红点的问题"
+      ],
+      "en": [
+        "OA pending items gain AI-assisted approval: pick a task and the assistant reads the form, reviews it, and completes the approval after you confirm",
+        "Approval confirmations now live on a durable card that survives restarts, and attachments open explicitly, separate from submitting the approval",
+        "Fixed the sidebar badge showing when there are zero pending OA items"
+      ]
+    }
+  },
+  {
+    "version": "1.0.36",
+    "date": "2026-11-09",
+    "notes": {
+      "zh": [
+        "精简模型选择时的价格提示文案，仅保留计价单位说明",
+        "模型列表为支持图像输入的模型显示\"图\"字标记"
+      ],
+      "en": [
+        "Trimmed the price hint shown when selecting a model to keep only the pricing unit",
+        "Model list shows an image badge on models that accept image input"
+      ]
+    }
+  },
+  {
+    "version": "1.0.35",
+    "date": "2026-11-06",
+    "notes": {
+      "zh": [
+        "修复启动或服务异常时主界面输入框不可用且无提示的问题：现在会显示工作区加载失败的原因，并支持自动重试与手动重启工作区服务"
+      ],
+      "en": [
+        "Fixed the main input being disabled without any notice when startup or the workspace service is degraded: the app now shows why the workspace failed to load, retries automatically, and lets you restart the workspace service manually"
+      ]
+    }
+  },
+  {
+    "version": "1.0.34",
+    "date": "2026-11-06",
+    "notes": {
+      "zh": [
+        "模型选择菜单现在会显示各模型的价格与速度档位，价格口径与管理台定价页一致"
+      ],
+      "en": [
+        "The model picker now shows each model's pricing and speed tier, matching the site's pricing page"
+      ]
+    }
+  },
+  {
+    "version": "1.0.33",
+    "date": "2026-11-03",
+    "notes": {
+      "zh": [
+        "修复自动更新在安装前的安全停止任务步骤中偶发失败、导致更新无法安装的问题",
+        "修复微信连接在停止后残留定时器、延缓应用退出的问题"
+      ],
+      "en": [
+        "Fix an intermittent failure in the pre-install task shutdown step that prevented auto-updates from installing",
+        "Fix a lingering WeChat connection timer that delayed app shutdown"
+      ]
+    }
+  },
+  {
+    "version": "1.0.32",
+    "date": "2026-11-03",
+    "notes": {
+      "zh": [
+        "更换应用图标：安装包、欢迎页、任务栏、托盘与侧边栏等全部界面统一为新的助手形象",
+        "修正账户额度用尽时的失败提示：现在显示额度已用尽，不再误显示为「API 密钥无效」"
+      ],
+      "en": [
+        "Refresh the app icon: the installer, welcome page, taskbar, tray, and sidebar now share the new assistant mark",
+        "Fix the failure message when account quota runs out: it now says the quota is exhausted instead of an invalid API key"
+      ]
+    }
+  },
+  {
+    "version": "1.0.31",
+    "date": "2026-10-21",
+    "notes": {
+      "zh": [
+        "新增侧边栏「企业查询」入口：输入企业名称即可发起联网调查，在聊天中生成包含基本信息、主营业务、近期动态与来源链接的企业概要"
+      ],
+      "en": [
+        "Add a Company lookup entry in the sidebar: type a company name to start a web-search-backed brief in chat, covering basics, main business, recent developments, and source links"
+      ]
+    }
+  },
+  {
+    "version": "1.0.30",
+    "date": "2026-10-16",
+    "notes": {
+      "zh": [
+        "新增网页阅读工具：对话中可指定以阅读模式读取网页，自动提取正文，打不开的网页也能读"
+      ],
+      "en": [
+        "Add a web reader tool: chats can read pages in reading mode with automatic content extraction, including pages that fail to open directly"
+      ]
+    }
+  },
+  {
+    "version": "1.0.29",
+    "date": "2026-10-15",
+    "notes": {
+      "zh": [
+        "新增网页阅读兜底：登录后直连打开失败的网页自动改经网关读取正文，外网与受限站点也能读到内容"
+      ],
+      "en": [
+        "Add web page fallback reading: signed-in chats fall back to gateway reading when direct fetch fails, so blocked or remote pages still come back as readable text"
+      ]
+    }
+  },
+  {
+    "version": "1.0.28",
+    "date": "2026-10-15",
+    "notes": {
+      "zh": [
+        "修复部分电脑上安装或更新后桌面与开始菜单不出现快捷方式的问题，现在手动安装会自动补建"
+      ],
+      "en": [
+        "Fix desktop and start-menu shortcuts missing after install or update on some machines; manual installs now rebuild them"
+      ]
+    }
+  },
+  {
+    "version": "1.0.27",
+    "date": "2026-10-14",
+    "notes": {
+      "zh": [
+        "新增联网搜索：登录后可直接在对话中检索网络资料并附来源引用，无需额外配置密钥"
+      ],
+      "en": [
+        "Add web search: signed-in chats can search the web inline with cited sources, no extra key configuration needed"
+      ]
+    }
+  },
+  {
+    "version": "1.0.26",
+    "date": "2026-10-13",
+    "notes": {
+      "zh": [
+        "新增桌面系统通知：等待批准、等待回答与任务完成时在屏幕右下角弹出提醒，点击返回应用，可在设置-通用中分类开关"
+      ],
+      "en": [
+        "Add desktop system notifications: approval waits, pending questions, and task completions raise a bottom-right reminder; click to return to the app, with per-category switches in Settings - General"
+      ]
+    }
+  },
+  {
+    "version": "1.0.25",
+    "date": "2026-10-13",
+    "notes": {
+      "zh": [
+        "移除应用菜单中的命令行注册管理入口"
+      ],
+      "en": [
+        "Remove the command line registration entry from the application menu"
+      ]
+    }
+  },
+  {
+    "version": "1.0.24",
+    "date": "2026-10-09",
+    "notes": {
+      "zh": [
+        "优化「微信驱动的会话」提示条样式：居中显示、边框贴合文字宽度"
+      ],
+      "en": [
+        "Polished the WeChat-driven session banner: now centered with a pill border that hugs its text"
+      ]
+    }
+  },
+  {
+    "version": "1.0.23",
+    "date": "2026-10-09",
+    "notes": {
+      "zh": [
+        "微信会话现可在桌面端直接查看与接手：微信消息以用户气泡展示并标注来源，侧栏自动归组，双端共享同一对话上下文"
+      ],
+      "en": [
+        "WeChat sessions are now visible and take-overable in the desktop client: WeChat messages render as user bubbles with source badge, sessions auto-group in the sidebar, and both sides share one conversation context"
+      ]
+    }
+  },
+  {
+    "version": "1.0.22",
+    "date": "2026-10-09",
+    "notes": {
+      "zh": [
+        "「微信连接」界面与提示文案统一改用「所有者」表述，语义更清晰"
+      ],
+      "en": [
+        "The WeChat connection UI and notices now consistently use the owner wording for clarity"
+      ]
+    }
+  },
+  {
+    "version": "1.0.21",
+    "date": "2026-10-09",
+    "notes": {
+      "zh": [
+        "修复微信任务回复偶发丢失：连接重连后回复改经当前活跃连接送达，且回传全程增加日志便于排查"
+      ],
+      "en": [
+        "Fixes intermittent loss of WeChat task replies: after a reconnect, replies now go through the active connection, with end-to-end logging for diagnosis"
+      ]
+    }
+  },
+  {
+    "version": "1.0.20",
+    "date": "2026-10-08",
+    "notes": {
+      "zh": [
+        "「微信连接」的刷新按钮增加进行中状态与完成提示，点击后反馈明确"
+      ],
+      "en": [
+        "The WeChat connection refresh button gains an in-progress state and a completion notice so clicks give clear feedback"
+      ]
+    }
+  },
+  {
+    "version": "1.0.19",
+    "date": "2026-10-08",
+    "notes": {
+      "zh": [
+        "「微信连接」改为自助模式：在设置里用自己的微信扫码即可把它变成专属机器人，在微信的 ClawBot 对话发消息就能驱动本机助手干活"
+      ],
+      "en": [
+        "The WeChat connection is now self-service: scan your own WeChat in settings to make it your personal bot, then message the ClawBot chat in WeChat to drive the local assistant"
+      ]
+    }
+  },
+  {
+    "version": "1.0.18",
+    "date": "2026-10-08",
+    "notes": {
+      "zh": [
+        "新增「微信连接」：设置里生成绑定码并在微信中完成绑定后，微信消息即可驱动本机助手执行任务，结果直接回到微信对话"
+      ],
+      "en": [
+        "Adds the WeChat connection: generate a binding code in settings, bind in WeChat, and WeChat messages then drive the local assistant, with task results returned straight to the chat"
+      ]
+    }
+  },
+  {
+    "version": "1.0.17",
+    "date": "2026-10-06",
+    "notes": {
+      "zh": [
+        "知识库选择重做为输入框旁的浮层面板：勾选即生效并支持搜索过滤与已选计数，移除独立开关，视觉与相邻控件统一"
+      ],
+      "en": [
+        "Knowledge-base picking is rebuilt as a panel beside the message box: checking a base enables retrieval instantly, with search filtering and a selection counter; the standalone switch is gone and the look now matches its neighbours"
+      ]
+    }
+  },
+  {
+    "version": "1.0.16",
+    "date": "2026-10-06",
+    "notes": {
+      "zh": [
+        "打开应用或对话后立即加载网关提供的模型列表：供给未完成时自动快速重试，网络恢复后无需重新登录即可看到可用模型"
+      ],
+      "en": [
+        "The gateway model list now loads right after opening the app or a conversation: incomplete provisioning retries quickly on its own, and models appear without signing in again once the network recovers"
+      ]
+    }
+  },
+  {
+    "version": "1.0.15",
+    "date": "2026-10-01",
+    "notes": {
+      "zh": [
+        "修正每日免费额度重置提示的位置，显示在重置按钮正下方",
+        "聊天新增知识库检索增强：输入框可按会话选择知识库，发送后自动检索相关片段并随回答标注引用；检索失败不影响正常发送"
+      ],
+      "en": [
+        "The daily free quota reset notice now appears directly beneath the reset button",
+        "Chat adds knowledge-base retrieval: pick shared knowledge bases per session beside the input, retrieved fragments arrive with the answer as inline citations, and a failed retrieval never blocks sending"
+      ]
+    }
+  },
+  {
+    "version": "1.0.14",
+    "date": "2026-10-01",
+    "notes": {
+      "zh": [
+        "OA 待办新增启用开关，默认关闭：关闭期间不读取任何待办数据，打开后自动同步待办列表与红点提醒",
+        "托盘图标与应用图标保持一致"
+      ],
+      "en": [
+        "OA pending adds an enable switch, off by default: while off no OA data is fetched at all, and turning it on syncs the pending list and the sidebar badge",
+        "The tray icon now matches the app icon"
+      ]
+    }
+  },
+  {
+    "version": "1.0.13",
+    "date": "2026-09-30",
+    "notes": {
+      "zh": [
+        "重置每日免费额度的结果反馈更清晰：成功后弹窗展示今日剩余额度，当日已重置时提示明天再来"
+      ],
+      "en": [
+        "Resetting the daily free quota now confirms with a success dialog showing the remaining amount, or explains that the next reset arrives tomorrow"
+      ]
+    }
+  },
+  {
+    "version": "1.0.12",
+    "date": "2026-09-30",
+    "notes": {
+      "zh": [
+        "账号页新增\"重置每日免费额度\"入口，服务端判定当日资格，重复操作不会重复发放",
+        "余额显示改为每轮对话结束后立即刷新，不再等待五分钟轮询",
+        "刷新后余额低于 2 元且当日重置仍可用时，顶部横幅一次性引导前往账号页"
+      ],
+      "en": [
+        "Added a manual reset-daily-free-quota entry in the account panel, with server-decided daily eligibility and idempotent grants",
+        "The displayed balance now refreshes as soon as a turn finishes, instead of waiting for the five-minute poll",
+        "A one-shot top banner guides to the account panel when the balance dips below 2 CNY while today's reset is still available"
+      ]
+    }
+  },
+  {
+    "version": "1.0.11",
+    "date": "2026-09-30",
+    "notes": {
+      "zh": [
+        "OA 待办由标记已阅升级为已阅办理：转已办并移出待办列表",
+        "侧边栏 OA 入口在有待办时显示红点，自动轮询刷新",
+        "账号页移除登录名信息行",
+        "安装器诊断日志上传补全身份标识字段",
+        "模型选择器支持模糊搜索，分组吸顶排序",
+        "会话运行状态完整展示并新增鲸鱼尾动画，长会话渲染更流畅",
+        "工作详情新增四档显示模式，工具执行分阶段展示，文件改动显示准备进度",
+        "追问支持定时等待与迟到回复，推荐选项自动预选",
+        "定时任务正式内置，侧边栏新增“自动化任务”入口，到点提醒作为消息送达",
+        "关闭窗口改为隐藏到托盘，退出前弹窗确认，托盘图标更新",
+        "会话列表新增归档过滤与空状态引导，侧边栏文件树可直接打开工作区",
+        "插件安装优先国内镜像，GitHub 失败可自动切换镜像，版本不兼容时引导重装",
+        "电子表格、PDF 与 Office 预览改进：缩放手势、双主题文本选择、文档内核升级",
+        "Windows 权限问题一键诊断修复，资源管理器路径打开更可靠",
+        "语音输入语言设置持久化，模型下载自动选择可用镜像",
+        "内置命令行工具可在应用菜单中管理与安装"
+      ],
+      "en": [
+        "OA todo now finishes items instead of marking read: moved to done and removed from the pending list",
+        "The sidebar OA entry shows a red dot while pending items exist, refreshed by polling",
+        "Removed the login-name row from the account page",
+        "Completed the identity fields in installer diagnostic log uploads",
+        "The model picker gains fuzzy search and grouped sticky headings",
+        "Sessions show the complete running status with a whale-tail animation, and long sessions render faster",
+        "Work details offer four display modes; tools render in preparing, start, and result stages with file-mutation preparation progress",
+        "Follow-up questions support timed waits and late replies, with recommended choices preselected",
+        "Scheduled tasks ship built-in: the sidebar gains an Automation tasks entry and due reminders arrive as messages",
+        "Closing the window now hides it to the tray with a quit confirmation, and the tray icon is refreshed",
+        "The session list gains archived filtering and an empty state, and the sidebar file tree opens workspaces directly",
+        "Plugin installs prefer the mainland mirror with automatic mirror recovery on GitHub failures, and incompatible versions guide reinstall",
+        "Spreadsheet, PDF, and Office previews improve: zoom gestures, theme-aware text selection, and an upgraded document core",
+        "Windows permission issues get one-click diagnosis and repair, and Explorer path opening is more reliable",
+        "Voice input persists its language settings and picks a responsive download mirror",
+        "The bundled command-line tool can be managed and installed from app menus"
+      ]
+    }
+  },
+  {
+    "version": "1.0.9",
+    "date": "2026-09-30",
+    "notes": {
+      "zh": [
+        "HeyBuddy 桌面客户端首个正式版本",
+        "接入 HeyBuddy 账号体系：登录、余额与微信支付充值",
+        "内置致远 OA 待办与公文查看",
+        "版本更新改由网关发布，桌面端自动检测并安装"
+      ],
+      "en": [
+        "The first official release of the HeyBuddy desktop client",
+        "HeyBuddy account sign-in, balance, and top-up via WeChat Pay",
+        "Built-in Zhiyuan OA todo and document viewing",
+        "Updates now publish through the gateway with automatic desktop detection and installation"
+      ]
+    }
+  }
+]

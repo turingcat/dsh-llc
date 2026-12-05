@@ -1,0 +1,7 @@
+HeyBuddy
+HeyBuddy
+Sign in to HeyBuddy
+Use your company OA account
+Login name [text]
+Password [password]
+Sign in [disabled]

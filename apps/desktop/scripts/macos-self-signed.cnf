@@ -1,0 +1,14 @@
+[req]
+distinguished_name = identity
+x509_extensions = code_signing
+prompt = no
+
+[identity]
+CN = HeyBuddy Local Development
+
+[code_signing]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = codeSigning
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid

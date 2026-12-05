@@ -1,0 +1,21 @@
+[
+  {
+    "label": "检查更新…"
+  },
+  {
+    "role": "hide",
+    "label": "隐藏 HeyBuddy"
+  },
+  {
+    "role": "hideOthers",
+    "label": "隐藏其他"
+  },
+  {
+    "role": "unhide",
+    "label": "显示全部"
+  },
+  {
+    "role": "quit",
+    "label": "退出 HeyBuddy"
+  }
+]

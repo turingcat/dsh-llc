@@ -1,0 +1,16 @@
+{
+  "en-US": {
+    "applicationName": "Desktop test",
+    "applicationVersion": "1.0.0",
+    "version": "",
+    "copyright": "",
+    "iconPath": "<app icon>"
+  },
+  "zh-CN": {
+    "applicationName": "Desktop test",
+    "applicationVersion": "1.0.0",
+    "version": "",
+    "copyright": "",
+    "iconPath": "<app icon>"
+  }
+}
