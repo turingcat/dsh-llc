@@ -9,6 +9,7 @@ on:
       release_tag:
         description: Optional release tag (e.g. base-v0.2.0-rc.2) to publish the exported base bundle archive
         required: false
+        default: ''
         type: string
 
 permissions:
@@ -25,17 +26,18 @@ jobs:
   export-base-bundle:
     name: Export prebuilt Desktop base bundle
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - uses: pnpm/action-setup@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'pnpm'
 
       - name: Install dependencies
@@ -45,6 +47,7 @@ jobs:
         id: version
         shell: bash
         run: |
+          set -euo pipefail
           version=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")
           echo "value=${version}" >> "$GITHUB_OUTPUT"
 
@@ -63,15 +66,19 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/base-v') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/base-v') && github.ref_name || inputs.release_tag }}
+          PACKAGE_VERSION: ${{ steps.version.outputs.value }}
+          TARGET_SHA: ${{ github.sha }}
         shell: bash
         run: |
-          tag="${{ startsWith(github.ref, 'refs/tags/base-v') && github.ref_name || inputs.release_tag }}"
-          archive="dist/dsh-desktop-base-${{ steps.version.outputs.value }}.tar.gz"
+          set -euo pipefail
+          archive="dist/dsh-desktop-base-${PACKAGE_VERSION}.tar.gz"
           checksum="${archive}.sha256"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$archive" "$checksum" --clobber
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$archive" "$checksum" --clobber
           else
-            gh release create "$tag" "$archive" "$checksum" \
-              --title "Desktop Base Bundle ${tag}" \
-              --notes "Prebuilt DSH Desktop base runtime archive (version ${{ steps.version.outputs.value }})."
+            gh release create "$RELEASE_TAG" "$archive" "$checksum" \
+              --target "$TARGET_SHA" \
+              --title "Desktop Base Bundle ${RELEASE_TAG}" \
+              --notes "Prebuilt DSH Desktop base runtime archive (version ${PACKAGE_VERSION})."
           fi
