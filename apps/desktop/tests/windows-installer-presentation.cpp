@@ -3,6 +3,7 @@
 #include <windows.h>
 
 extern "C" __declspec(dllimport) BOOL __cdecl InstallerPresentWelcome(HWND window);
+extern "C" __declspec(dllimport) HRESULT __cdecl InstallerApplyFrame(HWND window);
 
 static bool Above(HWND upper, HWND lower) {
     for (HWND current = GetWindow(lower, GW_HWNDPREV); current;
@@ -19,6 +20,8 @@ int wmain() {
     HWND other = CreateWindowExW(0, L"STATIC", L"Other", WS_POPUP,
                                  120, 120, 300, 300, nullptr, nullptr, instance, nullptr);
     if (!installer || !other) return 1;
+    // Basic and Classic themes on Windows 7 have no desktop composition.
+    if (FAILED(InstallerApplyFrame(installer))) return 7;
     ShowWindow(installer, SW_SHOW);
     ShowWindow(other, SW_SHOW);
     if (!Above(other, installer)) return 2;

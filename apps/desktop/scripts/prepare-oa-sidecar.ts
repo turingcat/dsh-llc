@@ -4,7 +4,11 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { downloadPrimaryRuntimeAsset, unpackPrimaryRuntimeWheel } from '../../../scripts/primary-runtime/prepare.ts'
-import { parsePrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
+import {
+  isCompatiblePrimaryRuntimeHost,
+  parsePrimaryRuntime,
+  workspaceDependencyPaths,
+} from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 
 /** Locked downloadable Python wheel. */
 interface Wheel {
@@ -114,7 +118,7 @@ export async function prepareOaSidecar(options: {
  */
 export function smokeOaSidecar(root: string, environment: NodeJS.ProcessEnv): void {
   const manifest = parsePrimaryRuntime(JSON.parse(readFileSync(join(root, 'runtime.json'), 'utf8')))
-  if (manifest.platform !== process.platform || manifest.arch !== process.arch) return
+  if (!isCompatiblePrimaryRuntimeHost(manifest, process.platform, process.arch)) return
   const python = workspaceDependencyPaths(root, manifest).python
   const entry = join(root, 'oa-sidecar', 'run.py')
   execFileSync(python, ['-I', '-B', '-X', 'utf8', entry, '--self-check'], {

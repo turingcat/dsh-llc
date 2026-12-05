@@ -4,11 +4,19 @@ import { spawn } from 'node:child_process'
 import { copyFileSync, existsSync, globSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { dirname, join, resolve } from 'node:path'
+import extractZip from 'extract-zip'
 import {
   desktopBuildRecordFilename,
   resolveDesktopAutoUpdateConfig,
+  type DesktopAutoUpdateTarget,
 } from './desktop-auto-update-environment.mjs'
-import { desktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { desktopTargetBuildPaths, normalizeDesktopBuildTarget } from './desktop-build-paths.mjs'
+import { resolveDesktopElectronExecutable } from './electron-distribution.mjs'
+import { smokePrimaryRuntime } from './prepare-primary-runtime.ts'
+import { prepareOaSidecar, resolveOaSidecarSource } from './prepare-oa-sidecar.ts'
+import { prepareWin7NodePtyOverride } from './prepare-win7-node-pty.ts'
+import { prepareWin7Overlay } from './prepare-win7-overlay.ts'
+import { isWin7Target } from './win7-runtime.mjs'
 import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
 import { loadDesktopPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
 import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
@@ -81,15 +89,15 @@ const BASE_ONLY_STRIPPED_ENV_NAMES = new Set<string>([
 const AUTOMATIC_BUILD_VERSION = 'auto'
 
 /** Fixed platform and architecture identifiers exposed by package scripts. */
-export type DesktopPackageTargetName = 'mac-arm64' | 'mac-x64' | 'win-x64'
+export type DesktopPackageTargetName = DesktopAutoUpdateTarget
 
 /** One supported release target and its electron-builder selectors. */
 export interface DesktopPackageTarget {
   readonly name: DesktopPackageTargetName
-  readonly platform: 'darwin' | 'win32'
-  readonly arch: 'arm64' | 'x64'
-  readonly builderPlatform: '--mac' | '--win'
-  readonly builderArch: '--arm64' | '--x64'
+  readonly platform: 'darwin' | 'win32' | 'linux'
+  readonly arch: 'arm64' | 'x64' | 'ia32'
+  readonly builderPlatform: '--mac' | '--win' | '--linux'
+  readonly builderArch: '--arm64' | '--x64' | '--ia32'
 }
 
 const TARGETS: Record<DesktopPackageTargetName, DesktopPackageTarget> = {
@@ -113,6 +121,34 @@ const TARGETS: Record<DesktopPackageTargetName, DesktopPackageTarget> = {
     arch: 'x64',
     builderPlatform: '--win',
     builderArch: '--x64',
+  },
+  'win7-ia32': {
+    name: 'win7-ia32',
+    platform: 'win32',
+    arch: 'ia32',
+    builderPlatform: '--win',
+    builderArch: '--ia32',
+  },
+  'win7-x64': {
+    name: 'win7-x64',
+    platform: 'win32',
+    arch: 'x64',
+    builderPlatform: '--win',
+    builderArch: '--x64',
+  },
+  'kylin-x64': {
+    name: 'kylin-x64',
+    platform: 'linux',
+    arch: 'x64',
+    builderPlatform: '--linux',
+    builderArch: '--x64',
+  },
+  'kylin-arm64': {
+    name: 'kylin-arm64',
+    platform: 'linux',
+    arch: 'arm64',
+    builderPlatform: '--linux',
+    builderArch: '--arm64',
   },
 }
 
@@ -180,8 +216,12 @@ function withBaseOnlyExtensionEnvironment(environment: NodeJS.ProcessEnv): NodeJ
   }
 }
 
-function isTargetName(value: string): value is DesktopPackageTargetName {
-  return Object.hasOwn(TARGETS, value)
+function tryNormalizeTargetName(value: string): DesktopPackageTargetName | undefined {
+  try {
+    return normalizeDesktopBuildTarget(value)
+  } catch {
+    return undefined
+  }
 }
 
 function packageVersion(path: string, label: string): string {
@@ -204,7 +244,7 @@ function writeReleaseRecord(
   }
   const buildVersion = resolveDesktopBuildVersion(environment, dshVersion)
   const packaged = resolveDesktopBuildCommit(environment)
-  const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
+  const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch, target.name)
   const recordPath = join(artifactsRoot, desktopBuildRecordFilename(target.name))
   const temporaryPath = `${recordPath}.tmp`
   writeFileSync(temporaryPath, `${JSON.stringify({
@@ -235,20 +275,24 @@ export function resolveDesktopPackageTarget(
   hostPlatform: NodeJS.Platform = process.platform,
   hostArch: string = process.arch,
 ): DesktopPackageTarget {
-  if (!isTargetName(name)) {
+  const canonical = tryNormalizeTargetName(name)
+  if (canonical === undefined) {
     throw new Error(`desktop package: unsupported target ${JSON.stringify(name)}; expected ${Object.keys(TARGETS).join(', ')}`)
   }
-  const target = TARGETS[name]
+  const target = TARGETS[canonical]
   if (target.platform === 'win32' && (hostPlatform !== 'win32' || hostArch !== 'x64')) {
-    throw new Error('desktop package: win-x64 requires a Windows x64 build host')
+    throw new Error(`desktop package: ${target.name} requires a Windows x64 build host`)
+  }
+  if (target.platform === 'linux' && (hostPlatform !== 'linux' || hostArch !== target.arch)) {
+    throw new Error(`desktop package: ${target.name} requires a Linux ${target.arch} build host`)
   }
   if (target.platform === 'darwin' && hostPlatform !== 'darwin') {
-    throw new Error(`desktop package: ${name} requires a macOS build host`)
+    throw new Error(`desktop package: ${target.name} requires a macOS build host`)
   }
-  if (name === 'mac-arm64' && hostArch !== 'arm64') {
+  if (target.name === 'mac-arm64' && hostArch !== 'arm64') {
     throw new Error('desktop package: mac-arm64 requires an Apple Silicon build host')
   }
-  if (name === 'mac-x64' && hostArch !== 'arm64' && hostArch !== 'x64') {
+  if (target.name === 'mac-x64' && hostArch !== 'arm64' && hostArch !== 'x64') {
     throw new Error('desktop package: mac-x64 requires an Intel Mac or Apple Silicon with Rosetta')
   }
   return target
@@ -269,9 +313,16 @@ interface DesktopPackageInvocation {
 }
 
 function hostTargetName(platform: NodeJS.Platform, arch: string): DesktopPackageTargetName {
-  const name = `${platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : platform}-${arch}`
-  if (!isTargetName(name)) throw new Error(`desktop package: unsupported build host ${platform}-${arch}`)
-  return name
+  const raw = platform === 'darwin'
+    ? `mac-${arch}`
+    : platform === 'win32'
+      ? (arch === 'ia32' ? 'win7-ia32' : `win-${arch}`)
+      : platform === 'linux'
+        ? `kylin-${arch}`
+        : `${platform}-${arch}`
+  const canonical = tryNormalizeTargetName(raw)
+  if (canonical === undefined) throw new Error(`desktop package: unsupported build host ${platform}-${arch}`)
+  return canonical
 }
 
 /**
@@ -325,9 +376,17 @@ export function parseDesktopPackageInvocation(
   })
   if (positionals.length > 1) throw new Error('desktop package: expected at most one target')
   const name = positionals[0] ?? hostTargetName(hostPlatform, hostArch)
+  const normalizedName = tryNormalizeTargetName(name)
   if (values['self-signed'] && values.unsigned) throw new Error('desktop package: cannot combine --self-signed and --unsigned')
-  if (values['self-signed'] && !name.startsWith('mac-')) throw new Error('desktop package: --self-signed requires macOS')
-  if (values.unsigned && name !== 'win-x64') throw new Error('desktop package: --unsigned requires win-x64')
+  if (values['self-signed'] && normalizedName !== undefined && TARGETS[normalizedName].platform !== 'darwin') {
+    throw new Error('desktop package: --self-signed requires macOS')
+  }
+  if (values['self-signed'] && normalizedName === undefined && !name.startsWith('mac-')) {
+    throw new Error('desktop package: --self-signed requires macOS')
+  }
+  if (values.unsigned && (normalizedName === undefined || (TARGETS[normalizedName].platform !== 'win32' && TARGETS[normalizedName].platform !== 'linux'))) {
+    throw new Error('desktop package: --unsigned requires Windows or Linux')
+  }
   if (values.unsigned && values['prepare-only']) throw new Error('desktop package: --unsigned cannot use --prepare-only')
   const rawBaseBundle = values['base-bundle']
   const trimmedBaseBundle = rawBaseBundle?.trim()
@@ -491,7 +550,7 @@ async function main(): Promise<void> {
   const baseBundle = invocation.baseBundle ?? environment[DESKTOP_BASE_BUNDLE_ENV]?.trim()
   if (invocation.check) {
     validateDesktopPackageEnvironment(environment, target, invocation)
-    if (baseBundle !== undefined && baseBundle !== '') verifyDesktopBaseBundle(resolveBaseBundleInputPath(baseBundle), productVersion)
+    if (baseBundle !== undefined && baseBundle !== '') verifyDesktopBaseBundle(resolveBaseBundleInputPath(baseBundle), productVersion, target.name)
     await requireDesktopToolchain(target.platform, environment)
     process.stdout.write(`desktop package: ${target.name} would publish ${buildVersion}; local configuration and toolchain valid, signing and notarization were not attempted\n`)
     return
@@ -522,8 +581,10 @@ async function main(): Promise<void> {
       const signingKeychain = invocation.selfSigned ? withMacOSSelfSignedIdentity : withMacOSSigningKeychain
       await packagingStep(run.directory, 'macos-package', () => signingKeychain(environment,
         signingEnvironment => packageTarget(invocation, signingEnvironment, run)), secrets)
-    } else {
+    } else if (target.platform === 'win32') {
       await packagingStep(run.directory, 'windows-package', () => packageTarget(invocation, environment, run), secrets)
+    } else {
+      await packagingStep(run.directory, 'linux-package', () => packageTarget(invocation, environment, run), secrets)
     }
     success = true
   } catch (error) {
@@ -566,6 +627,7 @@ export async function packageTarget(
   const buildEnv = withoutDesktopLogUploadKey(withoutWindowsSigningEnvironment(withoutDesktopUploadCredentials(effectiveEnv)))
   const targetEnv: NodeJS.ProcessEnv = {
     ...buildEnv,
+    DSH_DESKTOP_TARGET: target.name,
     DSH_DESKTOP_TARGET_PLATFORM: target.platform,
     DSH_DESKTOP_TARGET_ARCH: target.arch,
     ...(invocation.selfSigned ? { DSH_DESKTOP_MACOS_SELF_SIGNED: '1' } : {}),
@@ -609,14 +671,27 @@ export async function packageTarget(
   }
   const rawBaseBundle = invocation.baseBundle ?? effectiveEnv[DESKTOP_BASE_BUNDLE_ENV]?.trim()
   const baseBundle = rawBaseBundle !== undefined && rawBaseBundle !== '' ? resolveBaseBundleInputPath(rawBaseBundle) : undefined
+  let hasPrebuiltRuntime = false
   if (baseBundle !== undefined) {
     const productVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
+    const baseElectronArchive = join(buildPaths.downloads, `base-bundle-${target.name}-electron.zip`)
     const restored = restoreDesktopBaseBundle(baseBundle, {
       packedDsh: buildPaths.packedDsh,
       packedVendor: buildPaths.packedVendor,
       packedLandlock: buildPaths.packedLandlock,
+      packedOverrides: buildPaths.packedOverrides,
       desktopLib: join(APP_ROOT, 'lib'),
-    }, productVersion)
+      electronArchive: baseElectronArchive,
+      runtime: buildPaths.runtime,
+      win7Overlay: buildPaths.win7Overlay,
+    }, productVersion, target.name)
+    hasPrebuiltRuntime = restored.target !== undefined
+      && restored.files.some(file => file.path === 'electron/electron.zip')
+      && restored.files.some(file => file.path.startsWith('runtime/'))
+    if (hasPrebuiltRuntime) {
+      rmSync(buildPaths.electron, { recursive: true, force: true })
+      await extractZip(baseElectronArchive, { dir: buildPaths.electron })
+    }
     process.stdout.write(`desktop package: restored verified base bundle ${restored.version} (${String(restored.files.length)} files) from ${baseBundle}\n`)
   } else {
     await execute(['run', 'build:official'], buildEnv, REPOSITORY_ROOT)
@@ -669,6 +744,8 @@ export async function packageTarget(
   if (baseBundle === undefined) {
     rmSync(buildPaths.packedLandlock, { recursive: true, force: true })
     mkdirSync(buildPaths.packedLandlock, { recursive: true })
+    rmSync(buildPaths.packedOverrides, { recursive: true, force: true })
+    mkdirSync(buildPaths.packedOverrides, { recursive: true })
     await execute(['--dir', 'native/system', 'run', 'build:ts'], buildEnv, REPOSITORY_ROOT)
     await execute([
       '--dir',
@@ -678,7 +755,61 @@ export async function packageTarget(
       buildPaths.packedLandlock,
     ], buildEnv, REPOSITORY_ROOT)
   }
-  await execute(['run', 'prepare:runtime', ...(signPrimaryRuntime ? ['--defer-primary-runtime-smoke'] : [])], downloadEnv)
+  if (!hasPrebuiltRuntime) {
+    if (target.name === 'win7-ia32' || target.name === 'win7-x64') {
+      const hasOverrides = existsSync(buildPaths.packedOverrides)
+        && readdirSync(buildPaths.packedOverrides).some(file => file.endsWith('.tgz'))
+      if (!hasOverrides) {
+        await prepareWin7NodePtyOverride({
+          target: target.name,
+          outputDir: buildPaths.packedOverrides,
+          cacheRoot: buildPaths.downloads,
+          env: downloadEnv,
+        })
+      }
+    }
+    if (target.platform === 'linux') {
+      const hasLinuxNative = existsSync(buildPaths.packedLandlock)
+        && readdirSync(buildPaths.packedLandlock).some(file => file.includes(`linux-${target.arch}`) && file.endsWith('.tgz'))
+      if (!hasLinuxNative) {
+        await execute(['--dir', 'native/system', 'run', 'build:native'], buildEnv, REPOSITORY_ROOT)
+        await execute([
+          '--dir',
+          `native/system/packages/linux-${target.arch}`,
+          'pack',
+          '--pack-destination',
+          buildPaths.packedLandlock,
+        ], buildEnv, REPOSITORY_ROOT)
+      }
+    }
+    await execute(['run', 'prepare:runtime', ...(signPrimaryRuntime ? ['--defer-primary-runtime-smoke'] : [])], downloadEnv)
+    if (isWin7Target(target.name) && effectiveEnv.DSH_WIN7_RUNTIME_OVERLAY === undefined) {
+      await prepareWin7Overlay({
+        target: target.name,
+        outputDir: buildPaths.win7Overlay,
+        cacheRoot: buildPaths.downloads,
+        ucrtSource: join(buildPaths.runtime, 'pwsh'),
+        env: downloadEnv,
+      })
+    }
+  } else {
+    if (!invocation.baseOnly) {
+      const sidecarSource = resolveOaSidecarSource(effectiveEnv)
+      if (sidecarSource !== undefined) {
+        await prepareOaSidecar({
+          target: target.name,
+          payload: join(buildPaths.runtime, 'primary-runtime'),
+          cache: buildPaths.downloads,
+          source: sidecarSource,
+        })
+      }
+    }
+    if (!signPrimaryRuntime) {
+      smokePrimaryRuntime(join(buildPaths.runtime, 'primary-runtime'), {
+        DSH_DESKTOP_NODE_EXECUTABLE: resolveDesktopElectronExecutable(buildPaths.electron, target.platform),
+      })
+    }
+  }
   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime'], electronBuilderEnv)
   await execute(['run', 'prepare:packages'], targetEnv)
   await execute(['run', 'prepare:dsh', ...(signPrimaryRuntime ? ['--defer-runtime-smoke'] : [])], downloadEnv)
@@ -694,13 +825,17 @@ export async function packageTarget(
       }
     }
   } else if (target.platform === 'darwin' && !invocation.directory) {
+    if (target.arch === 'ia32') {
+      throw new Error('desktop package: macOS targets do not support ia32')
+    }
+    const macArch = target.arch
     await execute([
       ...desktopElectronBuilderArguments(target, true),
       '--config.mac.notarize=false',
     ], electronBuilderEnv)
     await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts'], targetEnv)
     await withMacOSNotarizationProxy(mac?.notarizationProxy, () => packageMacOSArtifacts({
-      arch: target.arch,
+      arch: macArch,
       // electron-builder named these artifacts after the published version, so locating them uses the same identifier.
       version: resolveDesktopBuildVersion(environment, packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')),
       artifactsRoot: buildPaths.artifacts,

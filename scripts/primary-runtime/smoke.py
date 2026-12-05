@@ -25,13 +25,12 @@ def main():
     """Check installed versions and read back editable Office documents."""
     assert sys.version_info[:3] == tuple(map(int, sys.argv[2].split("."))), sys.version
     versions = json.loads(sys.argv[1])
-    # Only pip belongs to the interpreter baseline; all other distributions must be declared.
-    # Each target's native release-host smoke must confirm this baseline.
-    expected_names = {re.sub(r"[-_.]+", "-", name).lower() for name in versions} | {"pip"}
+    # Only pip (when present in the interpreter distribution) belongs to the interpreter baseline.
+    expected_names = {re.sub(r"[-_.]+", "-", name).lower() for name in versions}
     installed_names = {
         re.sub(r"[-_.]+", "-", distribution.metadata["Name"]).lower()
         for distribution in importlib.metadata.distributions()
-    }
+    } - {"pip"}
     assert installed_names == expected_names, {"unexpected": sorted(installed_names - expected_names), "missing": sorted(expected_names - installed_names)}
     for name, expected in versions.items():
         actual = importlib.metadata.version(name)

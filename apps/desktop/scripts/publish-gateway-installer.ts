@@ -30,13 +30,28 @@ import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import { desktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { loadDesktopPackageEnvironment } from './desktop-package-environment.mjs'
-import { readDesktopVersionTag, type GitRunner } from './desktop-build-version-tag.ts'
+import {
+  desktopVersionTagPrefix,
+  readDesktopVersionTag,
+  type DesktopVersionTagPrefix,
+  type GitRunner,
+} from './desktop-build-version-tag.ts'
 
 /** 网关环境键：更新源 origin（打包时嵌入 manifest 的同一配置）。 */
 const GATEWAY_ORIGIN_ENV = 'DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN'
 
 /** 网关环境键：安装包上传共享密钥（网关后台生成，只授权上传接口）。 */
 const GATEWAY_INSTALLER_KEY_ENV = 'DSH_DESKTOP_GATEWAY_INSTALLER_KEY'
+
+/** 可发布到 new-api 网关的 Windows 安装包通道。 */
+export type DesktopGatewayTarget = 'win-x64' | 'win7-x64' | 'win7-ia32'
+
+/** 各 Windows 通道在 `/api/status` 中对应的下载地址字段名。 */
+export const GATEWAY_STATUS_FIELD: Record<DesktopGatewayTarget, string> = {
+  'win-x64': 'desktop_download_url_windows',
+  'win7-x64': 'desktop_download_url_win7_x64',
+  'win7-ia32': 'desktop_download_url_win7_ia32',
+}
 
 /** 一次发布的产物与去向。 */
 export interface DesktopGatewayPublishPlan {
@@ -71,6 +86,7 @@ export function planDesktopGatewayPublish(options: {
   readonly repositoryRoot?: string | undefined
   readonly artifactsRoot?: string | undefined
   readonly git?: GitRunner | undefined
+  readonly target?: DesktopGatewayTarget | undefined
 }): DesktopGatewayPublishPlan {
   const origin = options.environment[GATEWAY_ORIGIN_ENV]?.trim()
   if (origin === undefined || origin === '') {
@@ -81,18 +97,16 @@ export function planDesktopGatewayPublish(options: {
     throw new Error(`desktop publish: ${GATEWAY_INSTALLER_KEY_ENV} is not configured; `
       + 'generate one in the gateway system settings and put it in apps/desktop/.env.windows')
   }
+  const target = options.target ?? 'win-x64'
+  const prefix: DesktopVersionTagPrefix = desktopVersionTagPrefix(target)
   const repositoryRoot = options.repositoryRoot ?? resolve(import.meta.dirname, '..', '..', '..')
-  const tagged = readDesktopVersionTag(repositoryRoot, options.git === undefined ? {} : { git: options.git })
-  if (tagged === undefined) throw new Error('desktop publish: HEAD carries no v<semver> tag; package first')
-  // 本地产物两种命名都接受：正式签名构建是无后缀名，--unsigned 打包（上游
-  // 合并后的产物命名）带 -unsigned 后缀。发布链接一律用规范名——客户端按
-  // 文件名解析版本（gateway-update.ts 的产物名正则不认 -unsigned），网关也
-  // 按上传的 filename 参数落盘为规范名，两侧约定保持不变。
-  // @author logic
-  // @date 2026-09-30
-  const canonicalFilename = `HeyBuddy-${tagged.version}-win-x64.exe`
-  const localFilenames = [canonicalFilename, `HeyBuddy-${tagged.version}-win-x64-unsigned.exe`]
-  const artifactsRoot = options.artifactsRoot ?? desktopTargetBuildPaths('win-x64').unsignedArtifacts
+  const tagged = readDesktopVersionTag(repositoryRoot, options.git === undefined ? { prefix } : { git: options.git, prefix })
+  if (tagged === undefined) throw new Error(`desktop publish: HEAD carries no ${prefix}<semver> tag; package first`)
+  // 本地产物两种命名都接受：正式签名构建是无后缀名，--unsigned 打包带 -unsigned 后缀。
+  // 发布链接一律使用规范名。
+  const canonicalFilename = `HeyBuddy-${tagged.version}-${target}.exe`
+  const localFilenames = [canonicalFilename, `HeyBuddy-${tagged.version}-${target}-unsigned.exe`]
+  const artifactsRoot = options.artifactsRoot ?? desktopTargetBuildPaths(target).unsignedArtifacts
   const installerPath = localFilenames.map(name => join(artifactsRoot, name)).find(path => existsSync(path))
   if (installerPath === undefined) {
     throw new Error(`desktop publish: no ${localFilenames.join(' nor ')} under ${artifactsRoot}; package first`)
@@ -149,20 +163,22 @@ export async function desktopGatewayRequest(
 export async function verifyDesktopGatewayPublish(options: {
   readonly environment: NodeJS.ProcessEnv
   readonly plan: DesktopGatewayPublishPlan
+  readonly target?: DesktopGatewayTarget | undefined
   readonly requester?: DesktopHttpRequester | undefined
 }): Promise<void> {
   const origin = options.environment[GATEWAY_ORIGIN_ENV]?.trim()
   if (origin === undefined || origin === '') throw new Error('desktop publish: gateway origin disappeared')
+  const field = GATEWAY_STATUS_FIELD[options.target ?? 'win-x64']
   const status = await desktopGatewayRequest(`${origin}/api/status`, { method: 'GET', headers: {} }, options.requester)
   if (status.status !== 200) throw new Error(`desktop publish: /api/status answered HTTP ${String(status.status)}`)
   let published: unknown
   try {
-    published = (JSON.parse(status.body) as { data?: { desktop_download_url_windows?: unknown } }).data?.desktop_download_url_windows
+    published = (JSON.parse(status.body) as { data?: Record<string, unknown> }).data?.[field]
   } catch {
     throw new Error('desktop publish: /api/status did not answer JSON')
   }
   if (published !== options.plan.publishUrl) {
-    throw new Error(`desktop publish: /api/status still points at ${String(published)}, expected ${options.plan.publishUrl}`)
+    throw new Error(`desktop publish: /api/status ${field} still points at ${String(published)}, expected ${options.plan.publishUrl}`)
   }
   const head = await desktopGatewayRequest(options.plan.publishUrl, { method: 'HEAD', headers: {} }, options.requester)
   const length = head.headers['content-length']
@@ -185,6 +201,7 @@ export async function publishDesktopGatewayInstaller(options: {
   readonly repositoryRoot?: string
   readonly artifactsRoot?: string
   readonly git?: GitRunner
+  readonly target?: DesktopGatewayTarget | undefined
   readonly requester?: DesktopHttpRequester | undefined
 }): Promise<DesktopGatewayPublishPlan & { readonly pruned: readonly string[] }> {
   const plan = planDesktopGatewayPublish({
@@ -192,6 +209,7 @@ export async function publishDesktopGatewayInstaller(options: {
     repositoryRoot: options.repositoryRoot,
     artifactsRoot: options.artifactsRoot,
     git: options.git,
+    target: options.target,
   })
   const key = options.environment[GATEWAY_INSTALLER_KEY_ENV]?.trim()
   if (key === undefined || key === '') throw new Error('desktop publish: installer key disappeared')
@@ -220,14 +238,19 @@ export async function publishDesktopGatewayInstaller(options: {
         : ''
     throw new Error(`desktop publish: upload failed: ${detail}${hint}`)
   }
-  await verifyDesktopGatewayPublish({ environment: options.environment, plan, requester: options.requester })
+  await verifyDesktopGatewayPublish({ environment: options.environment, plan, target: options.target, requester: options.requester })
   const pruned = Array.isArray(payload.data?.pruned) ? payload.data.pruned.filter((name): name is string => typeof name === 'string') : []
   return { ...plan, pruned }
 }
 
 if (process.argv[1] !== undefined && import.meta.filename === resolve(process.argv[1])) {
+  const rawTarget = process.argv[2]
+  if (rawTarget !== undefined && rawTarget !== 'win-x64' && rawTarget !== 'win7-x64' && rawTarget !== 'win7-ia32') {
+    throw new Error(`desktop publish: unknown target ${rawTarget}; expected win-x64, win7-x64, or win7-ia32`)
+  }
+  const target: DesktopGatewayTarget = rawTarget ?? 'win-x64'
   const environment = loadDesktopPackageEnvironment('win32')
-  const result = await publishDesktopGatewayInstaller({ environment })
+  const result = await publishDesktopGatewayInstaller({ environment, target })
   process.stdout.write(`desktop publish: ${result.publishUrl} (${String(result.size)} bytes)`
     + `${result.pruned.length === 0 ? '' : `, pruned ${result.pruned.join(', ')}`}\n`)
 }

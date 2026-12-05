@@ -22,7 +22,7 @@ const UPDATE_ENVIRONMENTS = {
   },
 }
 
-const UPDATE_TARGETS = new Set(['mac-arm64', 'mac-x64', 'win-x64'])
+const UPDATE_TARGETS = new Set(['mac-arm64', 'mac-x64', 'win-x64', 'win7-ia32', 'win7-x64', 'kylin-x64', 'kylin-arm64'])
 
 /**
  * Resolve the update deployment, defaulting local release work to test.
@@ -38,14 +38,26 @@ export function resolveDesktopAutoUpdateEnvironment(env) {
 }
 
 /**
- * Resolve one supported platform and architecture to its update directory.
+ * Resolve one supported platform and architecture (or explicit target override) to its update directory.
  * @param {NodeJS.Platform} platform - Target Node.js platform.
  * @param {string} arch - Target Node.js architecture.
- * @returns {'mac-arm64' | 'mac-x64' | 'win-x64'} Update target directory.
+ * @param {string} [targetOverride] - Explicit canonical Desktop target identifier.
+ * @returns {'mac-arm64' | 'mac-x64' | 'win-x64' | 'win7-ia32' | 'win7-x64' | 'kylin-x64' | 'kylin-arm64'} Update target directory.
  */
-export function resolveDesktopAutoUpdateTarget(platform, arch) {
-  const os = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : platform
-  const target = `${os}-${arch}`
+export function resolveDesktopAutoUpdateTarget(platform, arch, targetOverride) {
+  if (targetOverride !== undefined) {
+    if (!UPDATE_TARGETS.has(targetOverride)) {
+      throw new Error(`desktop auto-update: unsupported target ${targetOverride}`)
+    }
+    return targetOverride
+  }
+  const target = platform === 'darwin'
+    ? `mac-${arch}`
+    : platform === 'win32'
+      ? (arch === 'ia32' ? 'win7-ia32' : `win-${arch}`)
+      : platform === 'linux'
+        ? `kylin-${arch}`
+        : `${platform}-${arch}`
   if (!UPDATE_TARGETS.has(target)) {
     throw new Error(`desktop auto-update: unsupported target ${target}`)
   }
@@ -54,7 +66,7 @@ export function resolveDesktopAutoUpdateTarget(platform, arch) {
 
 /**
  * Return the local completion record filename for one packaged target.
- * @param {'mac-arm64' | 'mac-x64' | 'win-x64'} target - Supported release target.
+ * @param {'mac-arm64' | 'mac-x64' | 'win-x64' | 'win7-ia32' | 'win7-x64' | 'kylin-x64' | 'kylin-arm64'} target - Supported release target.
  * @returns {string} Filename stored beside electron-builder artifacts.
  */
 export function desktopBuildRecordFilename(target) {
@@ -74,10 +86,10 @@ export function desktopUpdateMetadataFilename(version, platform) {
   if (valid(version) === null) {
     throw new Error(`desktop auto-update: invalid Desktop version ${JSON.stringify(version)}`)
   }
-  if (platform !== 'darwin' && platform !== 'win32') {
+  if (platform !== 'darwin' && platform !== 'win32' && platform !== 'linux') {
     throw new Error(`desktop auto-update: unsupported metadata platform ${platform}`)
   }
-  return `nightly${platform === 'darwin' ? '-mac' : ''}.yml`
+  return platform === 'darwin' ? 'nightly-mac.yml' : platform === 'linux' ? 'nightly-linux.yml' : 'nightly.yml'
 }
 
 /**
@@ -124,12 +136,13 @@ function httpsOrigin(value, name) {
  * @param {NodeJS.ProcessEnv} env - Packaging or upload environment.
  * @param {NodeJS.Platform} platform - Target Node.js platform.
  * @param {string} arch - Target Node.js architecture.
- * @returns {{ environment: 'test' | 'production', target: 'mac-arm64' | 'mac-x64' | 'win-x64', origin: string, publicUrl: string, keyPrefix: string, binaryKeyPrefix: string }} Resolved updater configuration.
+ * @param {string} [targetOverride] - Explicit canonical Desktop target identifier.
+ * @returns {{ environment: 'test' | 'production', target: 'mac-arm64' | 'mac-x64' | 'win-x64' | 'win7-ia32' | 'win7-x64' | 'kylin-x64' | 'kylin-arm64', origin: string, publicUrl: string, keyPrefix: string, binaryKeyPrefix: string }} Resolved updater configuration.
  * @throws {Error} When the test deployment lacks a valid HTTPS origin or a 32-character lowercase hexadecimal release ID.
  */
-export function resolveDesktopAutoUpdateConfig(env, platform, arch) {
+export function resolveDesktopAutoUpdateConfig(env, platform, arch, targetOverride) {
   const environment = resolveDesktopAutoUpdateEnvironment(env)
-  const target = resolveDesktopAutoUpdateTarget(platform, arch)
+  const target = resolveDesktopAutoUpdateTarget(platform, arch, targetOverride)
   const deployment = UPDATE_ENVIRONMENTS[environment]
   let origin = deployment.fixedOrigin
   if (origin === undefined) {
@@ -161,11 +174,12 @@ export function resolveDesktopAutoUpdateConfig(env, platform, arch) {
  * @param {NodeJS.ProcessEnv} env - Upload environment.
  * @param {NodeJS.Platform} platform - Target Node.js platform.
  * @param {string} arch - Target Node.js architecture.
- * @returns {{ environment: 'test' | 'production', target: 'mac-arm64' | 'mac-x64' | 'win-x64', origin: string, publicUrl: string, keyPrefix: string, binaryKeyPrefix: string, bucket: string, secretIdEnvName: string, secretKeyEnvName: string }} Resolved upload configuration.
+ * @param {string} [targetOverride] - Explicit canonical Desktop target identifier.
+ * @returns {{ environment: 'test' | 'production', target: 'mac-arm64' | 'mac-x64' | 'win-x64' | 'win7-ia32' | 'win7-x64' | 'kylin-x64' | 'kylin-arm64', origin: string, publicUrl: string, keyPrefix: string, binaryKeyPrefix: string, bucket: string, secretIdEnvName: string, secretKeyEnvName: string }} Resolved upload configuration.
  * @throws {Error} When the selected deployment lacks a bucket or valid updater configuration.
  */
-export function resolveDesktopUploadConfig(env, platform, arch) {
-  const update = resolveDesktopAutoUpdateConfig(env, platform, arch)
+export function resolveDesktopUploadConfig(env, platform, arch, targetOverride) {
+  const update = resolveDesktopAutoUpdateConfig(env, platform, arch, targetOverride)
   const deployment = UPDATE_ENVIRONMENTS[update.environment]
   return {
     ...update,

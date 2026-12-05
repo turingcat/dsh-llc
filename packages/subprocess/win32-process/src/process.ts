@@ -1,5 +1,6 @@
 /** Typed Win32 process operations over the shared binding table. */
 
+import { release } from 'node:os'
 import * as abi from './abi.ts'
 import { inheritedControlStdio } from './control-stdio.ts'
 import {
@@ -337,12 +338,43 @@ export function waitForProcessExit(api: Win32ProcessBindings, process: NativePtr
   }
 }
 
-function createKillOnCloseJob(api: Win32ProcessBindings): NativePtr {
+/**
+ * Return whether nested Job objects are available on the host OS (Windows 8 / NT 6.2+).
+ * @param platform - Operating system platform.
+ * @param osRelease - Kernel release string such as `6.1.7601`.
+ * @returns `true` on non-Windows hosts or Windows 8 and newer.
+ */
+export function supportsNestedJobs(
+  platform: NodeJS.Platform = process.platform,
+  osRelease: string = release(),
+): boolean {
+  if (platform !== 'win32') return true
+  const [major = 0, minor = 0] = osRelease.split('.').map(Number)
+  return major > 6 || (major === 6 && minor >= 2)
+}
+
+const NESTED_JOBS = supportsNestedJobs()
+
+/**
+ * Request breakaway where Jobs cannot nest, retrying only access-denied creation.
+ * Job assignment remains mandatory before the suspended child can run.
+ * @param api - active binding table.
+ * @param create - CreateProcess call taking the extra creation flags.
+ * @returns the CreateProcess result, with its error in GetLastError on failure.
+ */
+function createOutsideCreatorJob(api: Win32ProcessBindings, create: (extraFlags: number) => number): number {
+  if (NESTED_JOBS) return create(0)
+  const created = create(abi.CREATE_BREAKAWAY_FROM_JOB)
+  if (created !== 0 || api.getLastError() !== abi.ERROR_ACCESS_DENIED) return created
+  return create(0)
+}
+
+function createKillOnCloseJob(api: Win32ProcessBindings, extraLimitFlags = 0): NativePtr {
   const job = api.createJobObjectW(null, null)
   if (isNullPtr(job)) throwLastError(api, 'CreateJobObjectW')
   const information = Buffer.alloc(abi.JOBOBJECT_EXTENDED_LIMIT_SIZE)
   information.writeUInt32LE(
-    abi.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    abi.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | extraLimitFlags,
     abi.JOBOBJECT_EXTENDED_LIMIT_FLAGS_OFFSET,
   )
   if (api.setInformationJobObject(
@@ -417,9 +449,10 @@ function spawnJobProcess(
   options: ProcessSpawnOptions,
   resolveStdio: () => ProcessStandardHandles,
   createName: 'CreateProcessAsUserW' | 'CreateProcessW',
-  create: (startupInfo: NativePtr, processInfo: NativePtr) => number,
+  create: (startupInfo: NativePtr, processInfo: NativePtr, extraFlags: number) => number,
+  extraJobLimitFlags = 0,
 ): SpawnedJobProcess {
-  const job = createKillOnCloseJob(api)
+  const job = createKillOnCloseJob(api, extraJobLimitFlags)
   const enabled: NativePtr[] = []
   let startupInfo: NativePtr | undefined
   let processInfo: NativePtr | undefined
@@ -463,7 +496,9 @@ function spawnJobProcess(
       },
     })
     processInfo = allocProcessInfo()
-    created = create(startupInfo, processInfo)
+    const startupPointer = startupInfo
+    const processPointer = processInfo
+    created = createOutsideCreatorJob(api, extraFlags => create(startupPointer, processPointer, extraFlags))
     if (created === 0) createFailureCode = api.getLastError()
   } catch (error) {
     freeNative(processInfo)
@@ -534,15 +569,20 @@ export function spawnInheritedJobProcess(
   options: RestrictedProcessSpawnOptions,
 ): SpawnedJobProcess {
   const commandLine = buildCommandLine(options.command, options.args)
-  return spawnJobProcess(api, options, () => inheritedStandardHandles(api, options.controlFileDescriptor), 'CreateProcessAsUserW', (startupInfo, processInfo) =>
-    createRestrictedProcess(
+  return spawnJobProcess(
+    api,
+    options,
+    () => inheritedStandardHandles(api, options.controlFileDescriptor),
+    'CreateProcessAsUserW',
+    (startupInfo, processInfo, extraFlags) => createRestrictedProcess(
       api,
       options,
       commandLine,
-      abi.CREATE_SUSPENDED,
+      abi.CREATE_SUSPENDED | extraFlags,
       startupInfo,
       processInfo,
-    ))
+    ),
+  )
 }
 
 /**
@@ -557,19 +597,25 @@ export function spawnCurrentTokenJobProcess(
 ): SpawnedJobProcess {
   const commandLine = buildCommandLine(options.command, options.args)
   const environment = encodeWindowsEnvironment(options.env)
-  return spawnJobProcess(api, options, () => targetCarrierHandles(api, options.stdio), 'CreateProcessW', (startupInfo, processInfo) =>
-    api.createProcessW(
+  return spawnJobProcess(
+    api,
+    options,
+    () => targetCarrierHandles(api, options.stdio),
+    'CreateProcessW',
+    (startupInfo, processInfo, extraFlags) => api.createProcessW(
       options.applicationName,
       commandLine,
       null,
       null,
       1,
-      abi.CREATE_SUSPENDED | abi.CREATE_UNICODE_ENVIRONMENT,
+      abi.CREATE_SUSPENDED | abi.CREATE_UNICODE_ENVIRONMENT | extraFlags,
       environment,
       options.cwd,
       startupInfo,
       processInfo,
-    ))
+    ),
+    NESTED_JOBS ? 0 : abi.JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+  )
 }
 
 /**

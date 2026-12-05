@@ -51,6 +51,8 @@ The `NativeCommandRunner` type is the injectable command boundary for host integ
 
 `nativeFileApplications(path, signal)` returns registered applications, localized names, icons, and the current default. macOS 12 and later use LaunchServices; Windows uses Shell association handlers and resolves a packaged application’s indirect icon reference before extraction; Linux uses GIO with shared XDG desktop-entry and icon lookup. On macOS, copies sharing a bundle identifier and display name (staged self-updates, per-version installs) collapse to the system default, else the highest version; deliberate side-by-side installs keep distinct display names and both entries. `openNativeFileApplication(path, application, signal)` revalidates the handler against the complete registered list, so copies collapsed out of the display list stay openable, and never changes the system default. Windows delegates invocation to the Shell, and Linux delegates argument expansion to `gio launch`. WSL translates the path and uses the Windows adapter. Callers authorize the local file path. Native integration tests use private Windows file associations and Linux XDG roots on their respective platforms.
 
+`windowsPowerShell()` selects `pwsh.exe` on Windows 7 and `powershell.exe` on newer Windows hosts. Windows 7 adapters require the bundled PowerShell 7 on PATH. Shell association calls use native COM vtables; Windows 7 handoffs drain asynchronous Shell work for at most three seconds because the Shell can retain its reference until the launched application exits.
+
 -----
 
 <a id="understand-the-implementation"></a>

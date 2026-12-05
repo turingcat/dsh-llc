@@ -140,6 +140,52 @@ describe('gateway desktop release parsing', () => {
     expect(parseGatewayDesktopRelease({ success: true, data: { desktop_download_url_windows: '' } })).toBeUndefined()
   })
 
+  it('reads win7-x64 and win7-ia32 channels with channel-specific artifact names', () => {
+    expect(parseGatewayDesktopRelease({
+      success: true,
+      data: { desktop_download_url_win7_x64: 'https://downloads.example.com/HeyBuddy-1.0.36-win7-x64.exe' },
+    }, 'win7-x64')).toEqual({
+      version: '1.0.36',
+      windowsUrl: 'https://downloads.example.com/HeyBuddy-1.0.36-win7-x64.exe',
+    })
+    expect(parseGatewayDesktopRelease({
+      success: true,
+      data: { desktop_download_url_win7_ia32: 'https://downloads.example.com/HeyBuddy-1.0.36-win7-ia32.exe' },
+    }, 'win7-ia32')).toEqual({
+      version: '1.0.36',
+      windowsUrl: 'https://downloads.example.com/HeyBuddy-1.0.36-win7-ia32.exe',
+    })
+  })
+
+  it('keeps Win7 channels idle when their fields are absent or empty and rejects cross-channel names', () => {
+    expect(parseGatewayDesktopRelease({ success: true, data: {} }, 'win7-x64')).toBeUndefined()
+    expect(parseGatewayDesktopRelease({
+      success: true,
+      data: {
+        desktop_download_url_win7_x64: '',
+        desktop_download_url_windows: 'https://downloads.example.com/HeyBuddy-1.2.0-win-x64.exe',
+      },
+    }, 'win7-x64')).toBeUndefined()
+    expect(() => parseGatewayDesktopRelease({
+      data: { desktop_download_url_win7_x64: 'https://downloads.example.com/HeyBuddy-1.2.0-win-x64.exe' },
+    }, 'win7-x64')).toThrow(/carries no version/u)
+    expect(() => parseGatewayDesktopRelease({
+      data: { desktop_download_url_win7_ia32: 'https://downloads.example.com/HeyBuddy-1.2.0-win7-x64.exe' },
+    }, 'win7-ia32')).toThrow(/carries no version/u)
+    expect(() => parseGatewayDesktopRelease({
+      data: { desktop_download_url_windows: 'https://downloads.example.com/HeyBuddy-1.0.36-win7-x64.exe' },
+    })).toThrow(/carries no version/u)
+  })
+
+  it('derives the fallback installer filename per channel', () => {
+    expect(gatewayInstallerFilename('https://downloads.example.com/', '1.0.36', 'win7-x64'))
+      .toBe('HeyBuddy-1.0.36-win7-x64.exe')
+    expect(gatewayInstallerFilename('https://downloads.example.com/', '1.0.36', 'win7-ia32'))
+      .toBe('HeyBuddy-1.0.36-win7-ia32.exe')
+    expect(gatewayInstallerFilename('https://downloads.example.com/', '1.2.0'))
+      .toBe('HeyBuddy-1.2.0-win-x64.exe')
+  })
+
   it('rejects an installer filename that carries no version', () => {
     expect(() => parseGatewayDesktopRelease({
       data: { desktop_download_url_windows: 'https://downloads.example.com/HeyBuddy-windows-x64-setup.exe' },

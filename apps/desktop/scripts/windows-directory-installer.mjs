@@ -62,8 +62,15 @@ export function directoryInstallerExits(source) {
   return source.replaceAll(/^(\s*)Quit\s*$/gm, '$1!ifndef BUILD_UNINSTALLER\n$1Call dshCleanupDirectories\n$1!endif\n$1Quit')
 }
 
-/** Install the build-only NSIS adapter without replacing electron-builder's signed bootstrap path. */
-export function installWindowsDirectoryInstaller() {
+let activeInstallerBuildDir
+
+/**
+ * Install the build-only NSIS adapter without replacing electron-builder's signed bootstrap path.
+ * @param {string} [installerBuildDir] - Target-specific directory holding compiled NSIS helpers and bitmaps.
+ * @returns {void}
+ */
+export function installWindowsDirectoryInstaller(installerBuildDir = undefined) {
+  activeInstallerBuildDir = installerBuildDir
   // The package entry initializes the platform classes before their mutually dependent leaves.
   require('app-builder-lib')
   const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js')
@@ -71,6 +78,13 @@ export function installWindowsDirectoryInstaller() {
   const prototype = NsisTarget.prototype
   if (prototype[patched]) return
   prototype[patched] = true
+  // electron-builder 26 puts installer.nsh in sharedHeader ahead of computeFinalScript,
+  // so inject INSTALLER_BUILD_DIR at the top of computeCommonInstallerScriptHeader before /ifndef runs.
+  const computeHeader = prototype.computeCommonInstallerScriptHeader
+  prototype.computeCommonInstallerScriptHeader = async function (...args) {
+    const buildDir = activeInstallerBuildDir ?? join(dirname(this.outDir), 'installer-ui')
+    return `!define INSTALLER_BUILD_DIR "${buildDir}"\n${await computeHeader.apply(this, args)}`
+  }
   const compute = prototype.computeFinalScript
   prototype.computeFinalScript = async function (source, ...args) {
     const directory = join(this.outDir, '.nsis-directory-installer')

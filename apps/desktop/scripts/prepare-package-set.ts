@@ -99,28 +99,44 @@ function packedManifest(tarball: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function addPackedDirectory(available: Map<string, PackedDesktopPackage>, input: string, required: boolean): void {
+function addPackedDirectory(
+  available: Map<string, PackedDesktopPackage>,
+  input: string,
+  required: boolean,
+  overrideNames?: Set<string>,
+): void {
   if (!required && !existsSync(input)) return
   const tarballs = readdirSync(input).filter(file => file.endsWith('.tgz')).sort()
   if (tarballs.length === 0) {
     if (required) throw new Error(`desktop package set: ${input} contains no tarballs`)
     return
   }
+  const seenLocal = new Set<string>()
   for (const file of tarballs) {
     const tarball = join(input, file)
     const manifest = packedManifest(tarball)
     const name = manifest.name
     if (typeof name !== 'string' || name === '') throw new Error(`desktop package set: ${tarball} has no package name`)
-    if (available.has(name)) throw new Error(`desktop package set: duplicate packed package ${name}`)
+    if (seenLocal.has(name) || (overrideNames === undefined && available.has(name))) {
+      throw new Error(`desktop package set: duplicate packed package ${name}`)
+    }
+    seenLocal.add(name)
+    overrideNames?.add(name)
     available.set(name, { tarball, manifest })
   }
 }
 
-function packedPackages(inputs: readonly string[], optionalInputs: readonly string[] = []): Map<string, PackedDesktopPackage> {
+function packedPackages(
+  inputs: readonly string[],
+  optionalInputs: readonly string[] = [],
+  overrideInputs: readonly string[] = [],
+): { readonly available: Map<string, PackedDesktopPackage>; readonly overrideNames: readonly string[] } {
   const available = new Map<string, PackedDesktopPackage>()
   for (const input of inputs) addPackedDirectory(available, input, true)
   for (const input of optionalInputs) addPackedDirectory(available, input, false)
-  return available
+  const overrideNames = new Set<string>()
+  for (const input of overrideInputs) addPackedDirectory(available, input, false, overrideNames)
+  return { available, overrideNames: [...overrideNames].sort() }
 }
 
 /**
@@ -142,6 +158,8 @@ export function assertDesktopHostPackageFiles(files: readonly string[]): void {
 export interface PrepareDesktopPackageSetOptions {
   /** Optional tarball directories ignored when absent or empty (e.g., extension plugins). */
   readonly optionalInputs?: readonly string[]
+  /** Optional third-party override tarball directories (e.g., Win7 `node-pty`) forced into the package set. */
+  readonly overrideInputs?: readonly string[]
   /** Extra bundle or plugin package names rooted alongside dsh and its Host. */
   readonly extraRoots?: readonly string[]
 }
@@ -150,14 +168,16 @@ export interface PrepareDesktopPackageSetOptions {
  * Prepare a package set from release tarball directories.
  * @param inputs - Required directories that must each contain at least one packed tarball.
  * @param output - Destination package-set directory.
- * @param options - Optional tarball directories and extra bundle roots.
+ * @param options - Optional tarball directories, override tarballs, and extra bundle roots.
  */
 export function prepareDesktopPackageSet(
   inputs: readonly string[],
   output: string,
   options: PrepareDesktopPackageSetOptions = {},
 ): void {
-  const selected = selectDesktopPackageClosure(packedPackages(inputs, options.optionalInputs), options.extraRoots)
+  const { available, overrideNames } = packedPackages(inputs, options.optionalInputs, options.overrideInputs)
+  const roots = [...(options.extraRoots ?? []), ...overrideNames]
+  const selected = selectDesktopPackageClosure(available, roots)
   const host = selected.find(packed => packed.manifest.name === DESKTOP_HOST_PACKAGE)
   if (host === undefined) throw new Error(`desktop package set: selected closure omits ${DESKTOP_HOST_PACKAGE}`)
   assertDesktopHostPackageFiles(tarballFiles(host.tarball))
@@ -194,10 +214,12 @@ function main(): void {
     buildPaths.packedLandlock,
   ]
   const defaultOptionalInputs = [buildPaths.packedPlugins]
+  const defaultOverrideInputs = [buildPaths.packedOverrides]
   const { values } = parseArgs({
     options: {
       from: { type: 'string', multiple: true },
       'optional-from': { type: 'string', multiple: true },
+      'override-from': { type: 'string', multiple: true },
       'extra-root': { type: 'string', multiple: true },
       out: { type: 'string' },
     },
@@ -206,9 +228,11 @@ function main(): void {
   const inputs = (values.from ?? defaultRequiredInputs).map(path => resolve(REPOSITORY_ROOT, path))
   const optionalInputs = (values['optional-from'] ?? (values.from === undefined ? defaultOptionalInputs : []))
     .map(path => resolve(REPOSITORY_ROOT, path))
+  const overrideInputs = (values['override-from'] ?? (values.from === undefined ? defaultOverrideInputs : []))
+    .map(path => resolve(REPOSITORY_ROOT, path))
   const extraRoots = values['extra-root'] ?? parseDesktopBuiltinBundles(process.env.DSH_DESKTOP_BUILTIN_BUNDLES)
   const output = values.out === undefined ? buildPaths.packageSet : resolve(REPOSITORY_ROOT, values.out)
-  prepareDesktopPackageSet(inputs, output, { optionalInputs, extraRoots })
+  prepareDesktopPackageSet(inputs, output, { optionalInputs, overrideInputs, extraRoots })
   console.log(`desktop package set: prepared ${output}`)
 }
 

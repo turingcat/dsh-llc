@@ -21,5 +21,8 @@ export function directoryInstallerExits(source: string): string
  */
 export function directoryUninstaller(source: string): string
 
-/** Install the build-only adapter while retaining signed uninstaller generation. */
-export function installWindowsDirectoryInstaller(): void
+/**
+ * Install the build-only adapter while retaining signed uninstaller generation.
+ * @param installerBuildDir - Target-specific directory holding compiled NSIS helpers and bitmaps.
+ */
+export function installWindowsDirectoryInstaller(installerBuildDir?: string): void

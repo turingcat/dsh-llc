@@ -85,3 +85,30 @@ it.skipIf(process.platform === 'win32')('resolves chained command symlinks witho
   expect(await run.closed, run.stderr()).toBe(23)
   expect(JSON.parse(run.stdout())).toMatchObject({ args, cwd: f.root, nodeMode: '1' })
 })
+
+it.skipIf(process.platform === 'win32')('prepares the Linux dsh launcher resolving sibling heybuddy executable', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-cli-linux-')))
+  onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
+  const resources = join(root, 'resources')
+  const cli = join(resources, 'runtime', 'cli')
+  prepareDesktopCli(cli, 'linux')
+  const electron = join(root, 'heybuddy')
+  symlinkSync(process.execPath, electron)
+  const entry = join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+  mkdirSync(dirname(entry), { recursive: true })
+  writeFileSync(join(dirname(entry), 'package.json'), '{"type":"module"}\n')
+  writeFileSync(entry, [
+    'process.stdout.write(JSON.stringify({ args: process.argv.slice(2), nodeMode: process.env.ELECTRON_RUN_AS_NODE }))',
+    'process.exitCode = 19',
+    '',
+  ].join('\n'))
+  const child = spawn(join(cli, 'bin', 'dsh'), ['--version', '$LITERAL'], { cwd: root, stdio: 'pipe' })
+  let stdout = ''
+  child.stdout.setEncoding('utf8').on('data', (text: string) => { stdout += text })
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', resolve)
+  })
+  expect(code).toBe(19)
+  expect(JSON.parse(stdout)).toEqual({ args: ['--version', '$LITERAL'], nodeMode: '1' })
+})

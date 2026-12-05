@@ -15,8 +15,17 @@ export interface DesktopTargetBuildPaths {
   readonly packedVendor: string
   readonly packedLandlock: string
   readonly packedPlugins: string
+  readonly packedOverrides: string
+  readonly win7Overlay: string
   readonly downloads: string
 }
+
+/**
+ * Normalize an explicit target name or platform alias into its canonical Desktop build target.
+ * @param value - Candidate target name or alias.
+ * @returns Canonical Desktop target name.
+ */
+export function normalizeDesktopBuildTarget(value: string): DesktopAutoUpdateTarget
 
 /**
  * Resolve the fixed build target selected by a packaging environment.
@@ -40,13 +49,12 @@ export function desktopTargetBuildPaths(target: DesktopAutoUpdateTarget): Deskto
 
 /**
  * Return the platform and architecture of the payload one release target prepares.
- * Windows is prepared as x64 only, so this differs from the build host on an arm64 Windows machine.
  * @param target - Supported Desktop target name.
  * @returns Platform and architecture of the prepared payload.
  */
 export function desktopTargetPlatform(target: DesktopAutoUpdateTarget): {
-  readonly platform: 'darwin' | 'win32'
-  readonly arch: 'arm64' | 'x64'
+  readonly platform: 'darwin' | 'win32' | 'linux'
+  readonly arch: 'arm64' | 'x64' | 'ia32'
 }
 
 /**

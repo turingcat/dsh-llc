@@ -7,7 +7,12 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { readDesktopVersionTag } from '../scripts/desktop-build-version-tag.ts'
+import {
+  desktopVersionTagPrefix,
+  readDesktopVersionTag,
+  WIN7_IA32_VERSION_TAG_PREFIX,
+  WIN7_X64_VERSION_TAG_PREFIX,
+} from '../scripts/desktop-build-version-tag.ts'
 
 /** 一次用例的 git 替身：按子命令返回预置输出，并记录全部调用。 */
 function gitStub(tagOutput: string, statusOutput = '') {
@@ -77,5 +82,17 @@ describe('desktop build version tag', () => {
     // --untracked-files=no 的输出只含已跟踪文件的改动；空输出即干净。
     const tagged = readDesktopVersionTag('.', { git: gitStub('v1.0.9\n', '').git })
     expect(tagged?.version).toBe('1.0.9')
+  })
+
+  it('keeps v, win7-x64-v, and win7-ia32-v tag series isolated on the same commit', () => {
+    const stub = gitStub('v1.2.0\nwin7-x64-v1.0.37\nwin7-ia32-v1.0.12\n')
+    expect(readDesktopVersionTag('.', { git: stub.git })).toEqual({ tag: 'v1.2.0', version: '1.2.0' })
+    expect(readDesktopVersionTag('.', { git: stub.git, prefix: WIN7_X64_VERSION_TAG_PREFIX }))
+      .toEqual({ tag: 'win7-x64-v1.0.37', version: '1.0.37' })
+    expect(readDesktopVersionTag('.', { git: stub.git, prefix: WIN7_IA32_VERSION_TAG_PREFIX }))
+      .toEqual({ tag: 'win7-ia32-v1.0.12', version: '1.0.12' })
+    expect(desktopVersionTagPrefix('win7-x64')).toBe(WIN7_X64_VERSION_TAG_PREFIX)
+    expect(desktopVersionTagPrefix('win7-ia32')).toBe(WIN7_IA32_VERSION_TAG_PREFIX)
+    expect(desktopVersionTagPrefix('win-x64')).toBe('v')
   })
 })

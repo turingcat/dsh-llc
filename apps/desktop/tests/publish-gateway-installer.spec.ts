@@ -139,6 +139,40 @@ describe('desktop gateway publish plan', () => {
     expect(() => planDesktopGatewayPublish({ environment: ENVIRONMENT, artifactsRoot, git: gitStub.git }))
       .toThrow(/nor .*-unsigned\.exe under .*; package first/u)
   })
+
+  it('plans win7-x64 and win7-ia32 channels from independent tag prefixes and artifact names', async () => {
+    const artifactsRoot = await artifactsWith('win7-64 bytes', 'HeyBuddy-1.0.36-win7-x64-unsigned.exe')
+    const x64Git = (args: readonly string[]): string => {
+      if (args[0] === 'tag' && args[1] === '--points-at') return 'win7-x64-v1.0.36\n'
+      if (args[0] === 'status') return ''
+      throw new Error(`unexpected git call: ${args.join(' ')}`)
+    }
+    expect(planDesktopGatewayPublish({
+      environment: ENVIRONMENT,
+      artifactsRoot,
+      git: x64Git,
+      target: 'win7-x64',
+    })).toMatchObject({
+      publishUrl: 'https://updates.example.com/downloads/HeyBuddy-1.0.36-win7-x64.exe',
+      size: 'win7-64 bytes'.length,
+    })
+
+    const ia32Root = await artifactsWith('win7-32 bytes', 'HeyBuddy-1.0.5-win7-ia32-unsigned.exe')
+    const ia32Git = (args: readonly string[]): string => {
+      if (args[0] === 'tag' && args[1] === '--points-at') return 'win7-ia32-v1.0.5\n'
+      if (args[0] === 'status') return ''
+      throw new Error(`unexpected git call: ${args.join(' ')}`)
+    }
+    expect(planDesktopGatewayPublish({
+      environment: ENVIRONMENT,
+      artifactsRoot: ia32Root,
+      git: ia32Git,
+      target: 'win7-ia32',
+    })).toMatchObject({
+      publishUrl: 'https://updates.example.com/downloads/HeyBuddy-1.0.5-win7-ia32.exe',
+      size: 'win7-32 bytes'.length,
+    })
+  })
 })
 
 describe('desktop gateway request', () => {

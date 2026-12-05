@@ -9,7 +9,8 @@ import { resolveWindowsPackageSettings } from './windows-package-settings.mjs'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
 import { withWindowsSigningStage } from './windows-signing-stage.mjs'
 import { failPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
-import { resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { resolveDesktopElectronExecutable } from './electron-distribution.mjs'
 import { smokePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { verifyDesktopRuntime, writeDesktopRuntime, type DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
@@ -35,18 +36,26 @@ export async function signWindowsPrimaryRuntime(
  * @param options Supervised signing dependencies and a smoke receiving the signed descriptor.
  * @returns Resolves after final inventory verification and smoke; any failure stops the stage.
  */
-export async function signWindowsDesktopRuntime(root: string, version: string,
-  options: WindowsCodeSigningOptions & { smoke: (descriptor: DesktopRuntimeDescriptor) => Promise<void> }): Promise<void> {
-  const descriptor = await verifyDesktopRuntime(root, version)
+export async function signWindowsDesktopRuntime(
+  root: string,
+  version: string,
+  options: WindowsCodeSigningOptions & { smoke: (descriptor: DesktopRuntimeDescriptor) => Promise<void> },
+  target?: { platform: NodeJS.Platform; arch: string },
+): Promise<void> {
+  const descriptor = await verifyDesktopRuntime(root, version, target)
   await signWindowsCode(root, options)
-  writeDesktopRuntime(root, descriptor.release, descriptor.sharedPackages.map(entry => entry.name))
-  const signed = await verifyDesktopRuntime(root, version)
+  writeDesktopRuntime(root, descriptor.release, descriptor.sharedPackages.map(entry => entry.name), target)
+  const signed = await verifyDesktopRuntime(root, version, target)
   await options.smoke(signed)
-  await verifyDesktopRuntime(root, version)
+  await verifyDesktopRuntime(root, version, target)
 }
 
 async function main(): Promise<void> {
-  if (process.platform !== 'win32' || resolveDesktopBuildTarget() !== 'win-x64') throw new Error('primary runtime signing requires Windows x64')
+  const buildTarget = resolveDesktopBuildTarget()
+  const target = desktopTargetPlatform(buildTarget)
+  if (process.platform !== 'win32' || target.platform !== 'win32') {
+    throw new Error('primary runtime signing requires a Windows target on a Windows host')
+  }
   const { signatureCacheConcurrency } = resolveWindowsPackageSettings(process.env)
   const runDirectory = process.env.DSH_DESKTOP_PACKAGING_RUN_DIR
   if (!runDirectory) throw new Error('primary runtime signing requires a supervised packaging run')
@@ -73,13 +82,17 @@ async function main(): Promise<void> {
         cache: { restore: cachedSign.restore, concurrency: signatureCacheConcurrency } }
       record({ type: 'signature-cache-open', root: cachedSign.summary().root, identity })
       try {
+        const electronExecutable = resolveDesktopElectronExecutable(paths.electron, 'win32')
         if (process.argv.includes('--dsh')) {
           const version = JSON.parse(await readFile(join(paths.dsh, 'package.json'), 'utf8')).version as string
           await signWindowsDesktopRuntime(paths.dsh, version, { ...options,
-            smoke: descriptor => smokePreparedRuntime(paths.dsh, join(paths.electron, 'electron.exe'), paths.runtime, descriptor),
-          })
+            smoke: descriptor => smokePreparedRuntime(paths.dsh, electronExecutable, paths.runtime, descriptor),
+          }, target)
         } else {
-          await signWindowsPrimaryRuntime(join(paths.runtime, 'primary-runtime'), { ...options, smoke: smokePrimaryRuntime })
+          await signWindowsPrimaryRuntime(join(paths.runtime, 'primary-runtime'), {
+            ...options,
+            smoke: root => smokePrimaryRuntime(root, { DSH_DESKTOP_NODE_EXECUTABLE: electronExecutable }),
+          })
         }
       } finally {
         const summary = cachedSign.summary()

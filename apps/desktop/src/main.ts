@@ -25,6 +25,7 @@ import {
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
+import { win7HostEnvironment } from './win7-environment.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopDirectoryPicker, installDesktopSaveFilePicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
@@ -34,7 +35,12 @@ import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
-import { GatewayUpdateCoordinator, resolveGatewayUpdateOrigin, type DesktopUpdateOperations } from './gateway-update.ts'
+import {
+  GatewayUpdateCoordinator,
+  resolveGatewayUpdateOrigin,
+  type DesktopUpdateOperations,
+  type GatewayUpdateChannel,
+} from './gateway-update.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, authenticateWebHost, forwardWebRequest } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
@@ -527,7 +533,10 @@ async function main(): Promise<void> {
         DSH_DESKTOP_LOG_LEVEL: 'warn',
       }) }
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
-      hostInspectPort, { ...childEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() }, onFailure,
+      hostInspectPort, {
+        ...win7HostEnvironment(childEnvironment, process.resourcesPath),
+        DSH_CLIENT_VERSION: desktopClientVersion(),
+      }, onFailure,
       primaryRuntime,
       resources, (next) => { platformView.setSession(next) },
       (chunk: string) => { hostLogger?.hostStderrChunk(chunk) })
@@ -680,13 +689,16 @@ async function main(): Promise<void> {
     return startup
   }
 
-  // The packaged manifest carries the gateway update origin embedded at
-  // packaging time; development reads the environment instead. Absence keeps
-  // the stock electron-updater feed as the update source.
+  // The packaged manifest carries the gateway update origin and target channel embedded at
+  // packaging time; development reads the environment instead.
+  const desktopTarget = typeof manifest.dshDesktopTarget === 'string'
+    ? manifest.dshDesktopTarget
+    : undefined
+  const gatewayChannel: GatewayUpdateChannel = desktopTarget === 'win7-x64' || desktopTarget === 'win7-ia32'
+    ? desktopTarget
+    : 'win-x64'
   const gatewayUpdateOrigin = resolveGatewayUpdateOrigin(app.isPackaged
-    ? (typeof manifest.dshGatewayUpdateOrigin === 'string'
-      ? manifest.dshGatewayUpdateOrigin
-      : undefined)
+    ? (typeof manifest.dshGatewayUpdateOrigin === 'string' ? manifest.dshGatewayUpdateOrigin : undefined)
     : process.env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN)
   const beforeUpdateRestart = async (): Promise<boolean> => {
     await commandManager.idle()
@@ -742,6 +754,7 @@ async function main(): Promise<void> {
       (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) })
     : new GatewayUpdateCoordinator(publishUpdate, beforeUpdateRestart, {
       origin: gatewayUpdateOrigin,
+      channel: gatewayChannel,
       downloadDir: join(app.getPath('userData'), 'gateway-updates'),
     })
 

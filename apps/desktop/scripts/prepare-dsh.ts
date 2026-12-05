@@ -29,19 +29,24 @@ import {
   signMacOSRuntime,
 } from './macos-runtime.ts'
 import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { resolveDesktopElectronExecutable } from './electron-distribution.mjs'
 import { desktopRuntimeFileExclusion } from './runtime-file-policy.ts'
 import { resolveMacOSCodeSigningEnvironment } from './macos-self-signed.mjs'
 import { selectOfficeEngine } from '../../../scripts/libreoffice-packages.mjs'
+import { applyRuntimeOverlay, pinRuntimeOverlayVersions } from './runtime-overlay.ts'
+import { isWin7Target, resolveWin7OverlayDirectory } from './win7-runtime.mjs'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const BUILD_PATHS = resolveDesktopTargetBuildPaths()
+const TARGET_NAME = resolveDesktopBuildTarget()
+const TARGET = desktopTargetPlatform(TARGET_NAME)
 const DSH_OUTPUT_ROOT = BUILD_PATHS.dsh
 const BUILD_ROOT = mkdtempSync(join(tmpdir(), 'dsh-desktop-runtime-'))
 const STORE_ROOT = join(BUILD_ROOT, 'store')
 const RUNTIME_ROOT = BUILD_PATHS.runtime
 const PNPM_BUILD_STATE = BUILD_PATHS.dshPnpm
 const PACKAGE_SET_ROOT = BUILD_PATHS.packageSet
-const NODE = join(BUILD_PATHS.electron, process.platform === 'win32' ? 'electron.exe' : 'Electron.app/Contents/MacOS/Electron')
+const NODE = resolveDesktopElectronExecutable(BUILD_PATHS.electron, TARGET.platform)
 const PNPM = join(RUNTIME_ROOT, 'pnpm', 'bin', 'pnpm.mjs')
 
 function manifestVersion(path: string, subject: string): string {
@@ -122,6 +127,12 @@ async function main(): Promise<void> {
       cpSync(join(PACKAGE_SET_ROOT, DESKTOP_PACKAGES_DIR), join(BUILD_ROOT, DESKTOP_PACKAGES_DIR), { recursive: true })
       createRuntimeProjectMetadata(BUILD_ROOT, release)
     })
+    const win7Overlay = isWin7Target(TARGET_NAME)
+      ? resolveWin7OverlayDirectory(BUILD_PATHS.win7Overlay, process.env)
+      : undefined
+    if (win7Overlay !== undefined) {
+      pinRuntimeOverlayVersions(win7Overlay, join(BUILD_ROOT, 'pnpm-workspace.yaml'))
+    }
     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:lockfile', () => runPnpm(['install', '--lockfile-only']))
     verifyDesktopCoreLockfile(
       readFileSync(join(BUILD_ROOT, 'pnpm-lock.yaml'), 'utf8'),
@@ -129,8 +140,7 @@ async function main(): Promise<void> {
     )
     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:install', () => runPnpm(['install', '--prod', '--frozen-lockfile', '--trust-lockfile']))
     const packageSet = readDesktopCorePackageSet(BUILD_ROOT, release.version)
-    const targetName = resolveDesktopBuildTarget()
-    const target = { platform: process.platform, arch: desktopTargetPlatform(targetName).arch }
+    const target = TARGET
     const modules = join(BUILD_ROOT, 'node_modules')
     const officeManifest = JSON.parse(readFileSync(join(modules, '@deepseek-ai/libreoffice-kit/package.json'), 'utf8'))
     const officeEngine = selectOfficeEngine(officeManifest, target)
@@ -141,6 +151,11 @@ async function main(): Promise<void> {
         filter: source => desktopRuntimeFileExclusion(relative(modules, source), target, officeEngine) === undefined,
       })
     })
+    if (win7Overlay !== undefined) {
+      await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:win7-overlay', async () => {
+        applyRuntimeOverlay(win7Overlay, DSH_OUTPUT_ROOT)
+      })
+    }
     writeFileSync(join(DSH_OUTPUT_ROOT, 'package.json'), `${JSON.stringify({
       name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: release.version, type: 'module',
       dependencies: Object.fromEntries(packageSet.packages.map(entry => [entry.name, entry.version])),
@@ -153,12 +168,27 @@ async function main(): Promise<void> {
     if (!existsSync(join(DSH_OUTPUT_ROOT, 'node_modules', '@deepseek-ai', `libreoffice-kit-${officeEngine}`, 'prebuilds.json'))) {
       throw new Error(`desktop runtime: missing required LibreOffice engine ${officeEngine}`)
     }
-    if (process.platform === 'darwin') {
-      await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'sign:dsh-native', () => signMacOSRuntime(DSH_OUTPUT_ROOT, resolveDesktopAppId(process.env), resolveMacOSCodeSigningEnvironment(process.env), target.arch, join(BUILD_PATHS.root, 'signature-cache')))
-      await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'sign:primary-native', () => signMacOSRuntime(join(RUNTIME_ROOT, 'primary-runtime'), resolveDesktopAppId(process.env), resolveMacOSCodeSigningEnvironment(process.env), target.arch, join(BUILD_PATHS.root, 'signature-cache')))
+    if (TARGET.platform === 'darwin') {
+      const macArch = target.arch
+      if (macArch === 'ia32') {
+        throw new Error('desktop runtime: macOS targets do not support ia32')
+      }
+      const appId = resolveDesktopAppId(process.env)
+      const macSigning = resolveMacOSCodeSigningEnvironment(process.env)
+      const signatureCache = join(BUILD_PATHS.root, 'signature-cache')
+      await packagingStep(
+        process.env.DSH_DESKTOP_PACKAGING_RUN_DIR,
+        'sign:dsh-native',
+        () => signMacOSRuntime(DSH_OUTPUT_ROOT, appId, macSigning, macArch, signatureCache),
+      )
+      await packagingStep(
+        process.env.DSH_DESKTOP_PACKAGING_RUN_DIR,
+        'sign:primary-native',
+        () => signMacOSRuntime(join(RUNTIME_ROOT, 'primary-runtime'), appId, macSigning, macArch, signatureCache),
+      )
     }
     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:manifests', () => prepareRuntimeManifests(DSH_OUTPUT_ROOT))
-    await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:primary-smoke', async () => smokePrimaryRuntime(join(RUNTIME_ROOT, 'primary-runtime')))
+    await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:primary-smoke', async () => smokePrimaryRuntime(join(RUNTIME_ROOT, 'primary-runtime'), { DSH_DESKTOP_NODE_EXECUTABLE: NODE }))
     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:write-descriptor', async () => writeDesktopRuntime(DSH_OUTPUT_ROOT, release, packageSet.packages.map(entry => entry.name), target))
     const descriptor = await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:verify-before-smoke', () => verifyDesktopRuntime(DSH_OUTPUT_ROOT, release.version, target))
     if (!process.argv.includes('--defer-runtime-smoke')) {

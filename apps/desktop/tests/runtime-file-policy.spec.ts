@@ -26,6 +26,7 @@ it('omits development artifacts while preserving executable modules, assets and 
     'node-pty/prebuilds/linux-x64/pty.node', 'node-pty/prebuilds/darwin-x64/pty.node',
     'node-pty/prebuilds/win32-x64/conpty.pdb',
     '@koromix/koffi-win32-x64/win32_x64/koffi.lib',
+    '@koromix/koffi-win32-ia32/win32_ia32/koffi.lib',
     '@mixmark-io/domino/test/entities.html',
     '@deepseek-ai/libreoffice-kit-wasm/assets/soffice.data',
     '@deepseek-ai/libreoffice-kit-darwin-arm64/bin/libreoffice-kit',
@@ -96,4 +97,12 @@ it.each([
     )
     expect(omitted === undefined).toBe(candidate === engine)
   }
+})
+
+it('filters koffi import libraries while keeping runtime native modules for win32 ia32', () => {
+  const winIa32 = { platform: 'win32' as const, arch: 'ia32' }
+  expect(desktopRuntimeFileExclusion('@koromix/koffi-win32-ia32/win32_ia32/koffi.lib', winIa32, 'wasm')).toBeDefined()
+  expect(desktopRuntimeFileExclusion('@koromix/koffi-win32-ia32/win32_ia32/koffi.node', winIa32, 'wasm')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('node-pty/prebuilds/win32-ia32/pty.node', winIa32, 'wasm')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('node-pty/prebuilds/win32-x64/pty.node', winIa32, 'wasm')).toBeDefined()
 })

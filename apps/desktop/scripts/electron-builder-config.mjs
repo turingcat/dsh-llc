@@ -24,7 +24,7 @@ import { resolveDesktopAutoUpdateConfig } from './desktop-auto-update-environmen
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
-import { desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
+import { desktopTargetBuildPaths, desktopTargetPlatform, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
@@ -44,7 +44,9 @@ import {
 function gatewayUpdateOrigin(value) {
   let url
   try { url = new URL(value) } catch { throw new Error('desktop package: DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN requires an HTTPS origin') }
-  if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (!(url.protocol === 'https:' || (url.protocol === 'http:' && loopback))
+    || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
     throw new Error('desktop package: DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN requires an HTTPS origin without credentials, path, query, or fragment')
   }
   return url.origin
@@ -73,21 +75,22 @@ export function createElectronBuilderConfig(
   const gatewayOrigin = env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN === undefined
     ? undefined
     : gatewayUpdateOrigin(env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN)
-  const targetPlatform = env.DSH_DESKTOP_TARGET_PLATFORM
-  const resolvedPlatform = targetPlatform ?? hostPlatform
-  const resolvedArch = env.DSH_DESKTOP_TARGET_ARCH ?? hostArch
+  const buildTarget = resolveDesktopBuildTarget(env, hostPlatform, hostArch)
+  const { platform: resolvedPlatform, arch: resolvedArch } = desktopTargetPlatform(buildTarget)
   if (env.DSH_DESKTOP_UNSIGNED !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_UNSIGNED)) {
     throw new Error('desktop package: DSH_DESKTOP_UNSIGNED must be 0 or 1')
   }
   const unsigned = env.DSH_DESKTOP_UNSIGNED === '1'
-  if (unsigned && resolvedPlatform !== 'win32') throw new Error('desktop package: unsigned builds require Windows')
-  const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
+  if (unsigned && resolvedPlatform !== 'win32' && resolvedPlatform !== 'linux') {
+    throw new Error('desktop package: unsigned builds require Windows or Linux')
+  }
+  const packagesMacOS = resolvedPlatform === 'darwin'
   const packagesWindows = resolvedPlatform === 'win32'
   if (selfSigned && !packagesMacOS) throw new Error('desktop package: self-signed builds require macOS')
-  if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS ? resolveMacOSCodeSigningEnvironment(env) : undefined
   if (packagesMacOS && !selfSigned) resolveMacOSNotarizationEnvironment(env)
-  const buildPaths = desktopTargetBuildPaths(resolveDesktopBuildTarget(env, hostPlatform, hostArch))
+  const buildPaths = desktopTargetBuildPaths(buildTarget)
+  if (packagesWindows) installWindowsDirectoryInstaller(join(buildPaths.root, 'installer-ui'))
   let primaryRuntimeDestination
   let dshDestination
   let windowsCode = []
@@ -112,7 +115,7 @@ export function createElectronBuilderConfig(
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const update = unsigned || selfSigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  const update = unsigned || selfSigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch, buildTarget)
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
@@ -124,6 +127,7 @@ export function createElectronBuilderConfig(
     protocols: [{ name: DESKTOP_PRODUCT_NAME, schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
+      ...(buildTarget === 'win7-x64' || buildTarget === 'win7-ia32' ? { dshDesktopTarget: buildTarget } : {}),
       ...(selfSigned ? { dshSelfSigned: true } : {}),
       dshMandatoryUpdatePolicy: policy,
       ...gatewayOrigin === undefined ? {} : { dshGatewayUpdateOrigin: gatewayOrigin },
@@ -133,7 +137,9 @@ export function createElectronBuilderConfig(
     },
     productName: DESKTOP_PRODUCT_NAME,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `HeyBuddy-\${version}-\${os}-\${arch}${selfSigned ? '-self-signed' : unsigned ? '-unsigned' : ''}.\${ext}`,
+    artifactName: (buildTarget === 'mac-arm64' || buildTarget === 'mac-x64' || buildTarget === 'win-x64')
+      ? `HeyBuddy-\${version}-\${os}-\${arch}${selfSigned ? '-self-signed' : unsigned ? '-unsigned' : ''}.\${ext}`
+      : `HeyBuddy-\${version}-${buildTarget}${unsigned ? '-unsigned' : ''}.\${ext}`,
     directories: { output: selfSigned ? buildPaths.selfSignedArtifacts : unsigned ? buildPaths.unsignedArtifacts : buildPaths.artifacts },
     asar: true,
     electronDist: buildPaths.electron,
@@ -279,8 +285,32 @@ export function createElectronBuilderConfig(
       target: ['nsis'],
     },
     linux: {
+      icon: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)),
       category: 'Development',
-      target: ['AppImage'],
+      executableName: 'heybuddy',
+      maintainer: 'HeyBuddy <support@heybuddy.local>',
+      target: ['deb', 'tar.gz'],
+      desktop: {
+        entry: {
+          Name: DESKTOP_PRODUCT_NAME,
+          Comment: 'HeyBuddy Desktop',
+          Categories: 'Development;Utility;',
+          StartupWMClass: DESKTOP_PRODUCT_NAME,
+        },
+      },
+    },
+    deb: {
+      depends: [
+        'libgtk-3-0',
+        'libnotify4',
+        'libnss3',
+        'libxss1',
+        'libxtst6',
+        'xdg-utils',
+        'libatspi2.0-0',
+        'libuuid1',
+        'libsecret-1-0',
+      ],
     },
     nsis: {
       installerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),

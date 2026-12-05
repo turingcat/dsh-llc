@@ -42,14 +42,27 @@ const UNSAFE_FILENAME_RE = /[\u0000-\u001f<>:"/\\|?*]/g
 /** Longest installer basename kept, preserving the extension. */
 const MAX_FILENAME_LENGTH = 120
 
+/** Gateway Windows update channels mapped to `/api/status` fields and exe artifact names. */
+export type GatewayUpdateChannel = 'win-x64' | 'win7-x64' | 'win7-ia32'
+
+const CHANNEL_STATUS_FIELD: Record<GatewayUpdateChannel, string> = {
+  'win-x64': 'desktop_download_url_windows',
+  'win7-x64': 'desktop_download_url_win7_x64',
+  'win7-ia32': 'desktop_download_url_win7_ia32',
+}
+
 /**
- * 构建器产物命名 `HeyBuddy-${version}-${os}-${arch}.${ext}`。版本段本身可能
- * 含 prerelease 连字符（如 `0.1.7-alpha.1`），因此以平台段结尾锚定，而不按
- * 连字符切分——否则会把 `win-x64` 误当作版本的一部分。
+ * 构建器产物命名 `HeyBuddy-${version}-${channel}.exe`。版本段本身可能
+ * 含 prerelease 连字符（如 `0.1.7-alpha.1`），因此按通道锚定结尾平台段，
+ * 避免跨通道误识别。
  * @author logic
  * @date 2026-09-28
  */
-const ARTIFACT_FILENAME_RE = /^HeyBuddy-(?<version>.+)-(?:win|mac)-(?:x64|arm64)\.(?:exe|zip|dmg)$/iu
+const CHANNEL_ARTIFACT_FILENAME_RE: Record<GatewayUpdateChannel, RegExp> = {
+  'win-x64': /^HeyBuddy-(?<version>.+)-win-x64\.exe$/iu,
+  'win7-x64': /^HeyBuddy-(?<version>.+)-win7-x64\.exe$/iu,
+  'win7-ia32': /^HeyBuddy-(?<version>.+)-win7-ia32\.exe$/iu,
+}
 
 /**
  * Normalize the configured gateway update origin: HTTPS anywhere, HTTP only
@@ -82,39 +95,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 在链路边界解析 `GET /api/status` 响应体：缺失或空的
- * `desktop_download_url_windows` 表示站点未发布任何更新；已发布的链接必须
- * 是不含凭据的 HTTP(S) 地址，且其文件名遵循构建器产物命名并承载一个合法
- * SemVer 版本。文件名无法解析版本时抛错而非静默忽略——自动检查不发布错误
- * 状态，运营手动检查则能获得可诊断的反馈。
+ * 在链路边界解析 `GET /api/status` 响应体：所选通道字段缺失或为空表示
+ * 站点未向该通道发布任何更新；已发布的链接必须是不含凭据的 HTTP(S) 地址，
+ * 且其文件名遵循本通道产物命名并承载一个合法 SemVer 版本。
  * @param body - 解码后的 JSON 响应体。
+ * @param channel - Windows 分发通道，缺省 `win-x64`。
  * @returns 已发布的更新，或 `undefined` 表示站点未发布任何更新。
  * @throws Error 当站点拒绝请求，或以无法解析版本的文件名描述一次发布。
  * @author logic
  * @date 2026-09-28
  */
-export function parseGatewayDesktopRelease(body: unknown): GatewayDesktopRelease | undefined {
+export function parseGatewayDesktopRelease(
+  body: unknown,
+  channel: GatewayUpdateChannel = 'win-x64',
+): GatewayDesktopRelease | undefined {
   if (!isRecord(body)) throw new Error('gateway update: status response is not an object')
   if (body.success === false) throw new Error('gateway update: status request was refused')
   const data = body.data
   if (!isRecord(data)) throw new Error('gateway update: status response carries no data object')
-  const rawUrl = data.desktop_download_url_windows
+  const field = CHANNEL_STATUS_FIELD[channel]
+  const rawUrl = data[field]
   if (typeof rawUrl !== 'string' || rawUrl === '') return undefined
   let url: URL
   try {
     url = new URL(rawUrl)
   } catch {
-    throw new Error('gateway update: desktop_download_url_windows is not a URL')
+    throw new Error(`gateway update: ${field} is not a URL`)
   }
   if (url.username || url.password || !(url.protocol === 'https:' || url.protocol === 'http:')) {
-    throw new Error('gateway update: desktop_download_url_windows must be an HTTP(S) URL without credentials')
+    throw new Error(`gateway update: ${field} must be an HTTP(S) URL without credentials`)
   }
   const segment = url.pathname.split('/').filter(part => part !== '').pop() ?? ''
   // URL 路径段是百分号编码的，解码后才可能还原出产物名；解码失败的文件名同样
   // 无法匹配产物命名，因此吞掉异常并保留原值，交由下方统一的错误路径处理。
   let basename = segment
   try { basename = decodeURIComponent(segment) } catch { /* 保留编码形式 */ }
-  const version = ARTIFACT_FILENAME_RE.exec(basename)?.groups?.['version']
+  const version = CHANNEL_ARTIFACT_FILENAME_RE[channel].exec(basename)?.groups?.['version']
   if (version === undefined) {
     throw new Error('gateway update: installer filename carries no version')
   }
@@ -130,14 +146,19 @@ export function parseGatewayDesktopRelease(body: unknown): GatewayDesktopRelease
  * 版本解析重新识别。
  * @param url - 已发布的 Windows 安装包链接。
  * @param version - 回退名使用的发布版本。
+ * @param channel - Windows 分发通道，缺省 `win-x64`。
  * @returns 非空的合法文件名。
  * @author logic
  * @date 2026-09-28
  */
-export function gatewayInstallerFilename(url: string, version: string): string {
+export function gatewayInstallerFilename(
+  url: string,
+  version: string,
+  channel: GatewayUpdateChannel = 'win-x64',
+): string {
   const segment = new URL(url).pathname.split('/').filter(part => part !== '').pop() ?? ''
   const base = segment.replace(UNSAFE_FILENAME_RE, '_').trim().replace(/^\.+/, '')
-  const fallback = `HeyBuddy-${version}-win-x64.exe`
+  const fallback = `HeyBuddy-${version}-${channel}.exe`
   if (base === '') return fallback
   if (base.length <= MAX_FILENAME_LENGTH) return base
   const dot = base.lastIndexOf('.')
@@ -164,6 +185,8 @@ export interface GatewayUpdateCoordinatorOptions {
   readonly origin: string
   /** Directory the downloaded installer is written to. */
   readonly downloadDir: string
+  /** Windows distribution channel selecting `/api/status` field and filename pattern (default `win-x64`). */
+  readonly channel?: GatewayUpdateChannel
   /** Deadline for one status request and for download inactivity. */
   readonly timeoutMs?: number
   /** Host platform; only `win32` consumes the Windows installer link. */
@@ -198,6 +221,7 @@ export class GatewayUpdateCoordinator {
   private readonly platform: string
   private readonly origin: string
   private readonly downloadDir: string
+  private readonly channel: GatewayUpdateChannel
   private readonly currentVersion: () => string
   private readonly fetchImpl: GatewayUpdateFetch
   private readonly launchInstaller: (installerPath: string) => void
@@ -217,6 +241,7 @@ export class GatewayUpdateCoordinator {
     this.platform = options.platform ?? process.platform
     this.origin = options.origin
     this.downloadDir = options.downloadDir
+    this.channel = options.channel ?? 'win-x64'
     this.currentVersion = options.currentVersion ?? (() => app.getVersion())
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
     this.launchInstaller = options.launchInstaller ?? ((installerPath) => {
@@ -326,7 +351,7 @@ export class GatewayUpdateCoordinator {
         method: 'GET', signal: AbortSignal.timeout(this.timeoutMs),
       })
       if (!response.ok) throw new Error(`gateway update: status request failed (HTTP ${String(response.status)})`)
-      const release = parseGatewayDesktopRelease(await response.json())
+      const release = parseGatewayDesktopRelease(await response.json(), this.channel)
       this.candidate = release !== undefined && gt(release.version, this.currentVersion()) ? release : undefined
       return this.setState(this.candidate === undefined
         ? { phase: 'idle' }
@@ -338,7 +363,7 @@ export class GatewayUpdateCoordinator {
   }
 
   private async doDownload(release: GatewayDesktopRelease): Promise<DesktopUpdateState> {
-    const filename = gatewayInstallerFilename(release.windowsUrl, release.version)
+    const filename = gatewayInstallerFilename(release.windowsUrl, release.version, this.channel)
     const finalPath = join(this.downloadDir, filename)
     const partPath = join(this.downloadDir, `${filename}.${randomUUID()}.part`)
     this.setState({ phase: 'downloading', version: release.version, percent: 0 })

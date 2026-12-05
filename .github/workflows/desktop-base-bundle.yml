@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Optional release tag (e.g. base-v0.2.0-rc.2) to publish the exported base bundle archive
+        description: Optional release tag (e.g. base-v0.2.0-rc.2) to publish the exported base bundle archives
         required: false
         default: ''
+        type: string
+      targets:
+        description: Target set to build (all, core, or comma-separated subset of win7-ia32,win7-x64,win-x64,kylin-x64,kylin-arm64)
+        required: false
+        default: 'all'
         type: string
 
 permissions:
@@ -23,10 +28,14 @@ env:
   DSH_TELEMETRY_DISABLED: '1'
 
 jobs:
-  export-base-bundle:
-    name: Export prebuilt Desktop base bundle
+  export-core-base:
+    name: Export platform-independent core base bundle
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      win_matrix: ${{ steps.matrix.outputs.win }}
+      kylin_matrix: ${{ steps.matrix.outputs.kylin }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -51,34 +60,224 @@ jobs:
           version=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")
           echo "value=${version}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and export Desktop base bundle
+      - name: Compute target build matrices
+        id: matrix
+        shell: bash
+        env:
+          RAW_TARGETS: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || 'all' }}
+        run: |
+          set -euo pipefail
+          node - <<'JS' >> "$GITHUB_OUTPUT"
+          const raw = (process.env.RAW_TARGETS || 'all').trim()
+          const allWin = ['win7-ia32', 'win7-x64', 'win-x64']
+          const allKylin = [
+            { target: 'kylin-x64', runner: 'ubuntu-latest' },
+            { target: 'kylin-arm64', runner: 'ubuntu-24.04-arm' },
+          ]
+          let win = []
+          let kylin = []
+          if (raw === '' || raw === 'all') {
+            win = allWin
+            kylin = allKylin
+          } else if (raw !== 'core') {
+            const requested = raw.split(',').map(item => item.trim()).filter(Boolean)
+            const known = new Set([...allWin, ...allKylin.map(entry => entry.target)])
+            for (const target of requested) {
+              if (!known.has(target)) {
+                throw new Error(`Unsupported target in inputs.targets: ${target}`)
+              }
+            }
+            win = allWin.filter(target => requested.includes(target))
+            kylin = allKylin.filter(entry => requested.includes(entry.target))
+          }
+          console.log(`win=${JSON.stringify(win)}`)
+          console.log(`kylin=${JSON.stringify(kylin)}`)
+          JS
+
+      - name: Build and export Desktop core base bundle
         run: pnpm run export:desktop:base -- --out "dist/dsh-desktop-base-${{ steps.version.outputs.value }}.tar.gz"
 
-      - name: Upload base bundle workflow artifacts
+      - name: Upload core base bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-desktop-base-${{ steps.version.outputs.value }}
+          name: dsh-desktop-base-core
           path: dist/dsh-desktop-base-*.tar.gz*
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish base bundle GitHub Release
-        if: startsWith(github.ref, 'refs/tags/base-v') || inputs.release_tag != ''
+  export-windows-base:
+    name: Export Windows base (${{ matrix.target }})
+    needs: [export-core-base]
+    if: ${{ needs.export-core-base.outputs.win_matrix != '[]' }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.export-core-base.outputs.win_matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache Cargo registry for Win7 ripgrep build
+        if: matrix.target == 'win7-ia32' || matrix.target == 'win7-x64'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-win7-${{ matrix.target }}-${{ hashFiles('apps/desktop/win7/sources.lock.json') }}
+
+      - name: Install Rust 1.91.1 + rust-src (Win7 ripgrep)
+        if: matrix.target == 'win7-ia32' || matrix.target == 'win7-x64'
+        shell: bash
+        run: rustup toolchain install 1.91.1 --component rust-src --profile minimal --no-self-update
+
+      - name: Download core base bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dsh-desktop-base-core
+          path: dist
+
+      - name: Export Windows target base bundle (${{ matrix.target }})
+        shell: bash
+        run: >-
+          pnpm run export:desktop:base --
+          --target "${{ matrix.target }}"
+          --core-bundle "dist/dsh-desktop-base-${{ needs.export-core-base.outputs.version }}.tar.gz"
+          --out "dist/dsh-desktop-base-${{ needs.export-core-base.outputs.version }}-${{ matrix.target }}.tar.gz"
+
+      - name: Upload Windows target base bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-desktop-base-${{ matrix.target }}
+          path: dist/dsh-desktop-base-*-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
+
+  export-kylin-base:
+    name: Export Kylin V10 base (${{ matrix.target }})
+    needs: [export-core-base]
+    if: ${{ needs.export-core-base.outputs.kylin_matrix != '[]' }}
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: debian:bullseye
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.export-core-base.outputs.kylin_matrix) }}
+    steps:
+      - name: Install Debian Bullseye build and Electron runtime libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_deps() {
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              ca-certificates curl git tar gzip xz-utils unzip build-essential musl-tools \
+              libglib2.0-0 libnss3 libnspr4 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 \
+              libatspi2.0-0 libcups2 libdrm2 libexpat1 libx11-6 libxcb1 libxext6 \
+              libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+              libxshmfence1 libgbm1 libasound2 libpango-1.0-0 libcairo2 libgtk-3-0 \
+              libatomic1 libxi6 libxtst6 libxss1 libxcursor1
+          }
+          if ! install_deps; then
+            sed -i 's|deb.debian.org/debian|archive.debian.org/debian|g; s|security.debian.org/debian-security|archive.debian.org/debian-security|g' /etc/apt/sources.list
+            echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99ignore-valid-until
+            install_deps
+          fi
+          git config --global --add safe.directory '*'
+
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download core base bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dsh-desktop-base-core
+          path: dist
+
+      - name: Export Kylin V10 target base bundle (${{ matrix.target }})
+        run: >-
+          pnpm run export:desktop:base --
+          --target "${{ matrix.target }}"
+          --core-bundle "dist/dsh-desktop-base-${{ needs.export-core-base.outputs.version }}.tar.gz"
+          --out "dist/dsh-desktop-base-${{ needs.export-core-base.outputs.version }}-${{ matrix.target }}.tar.gz"
+
+      - name: Upload Kylin target base bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-desktop-base-${{ matrix.target }}
+          path: dist/dsh-desktop-base-*-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish Desktop base bundle GitHub Release
+    needs: [export-core-base, export-windows-base, export-kylin-base]
+    if: >-
+      always()
+      && needs.export-core-base.result == 'success'
+      && (needs.export-windows-base.result == 'success' || needs.export-windows-base.result == 'skipped')
+      && (needs.export-kylin-base.result == 'success' || needs.export-kylin-base.result == 'skipped')
+      && (startsWith(github.ref, 'refs/tags/base-v') || inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download built base bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dsh-desktop-base-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify and publish GitHub Release assets
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/base-v') && github.ref_name || inputs.release_tag }}
-          PACKAGE_VERSION: ${{ steps.version.outputs.value }}
+          PACKAGE_VERSION: ${{ needs.export-core-base.outputs.version }}
           TARGET_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          archive="dist/dsh-desktop-base-${PACKAGE_VERSION}.tar.gz"
-          checksum="${archive}.sha256"
+          shopt -s nullglob
+          assets=(dist/dsh-desktop-base-*.tar.gz dist/dsh-desktop-base-*.tar.gz.sha256)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error::No base bundle assets found in dist/"
+            exit 1
+          fi
+          ls -lh "${assets[@]}"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$archive" "$checksum" --clobber
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else
-            gh release create "$RELEASE_TAG" "$archive" "$checksum" \
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
               --target "$TARGET_SHA" \
               --title "Desktop Base Bundle ${RELEASE_TAG}" \
-              --notes "Prebuilt DSH Desktop base runtime archive (version ${PACKAGE_VERSION})."
+              --notes "Prebuilt DSH Desktop core and target base bundles (version ${PACKAGE_VERSION})."
           fi

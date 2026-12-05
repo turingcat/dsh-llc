@@ -122,4 +122,18 @@ describe('desktop tag version', () => {
       .toThrow(/HEAD already carries v1\.0\.10/u)
     expect(stub.created).toEqual([])
   })
+
+  it('derives independent win7-x64-v and win7-ia32-v tags without colliding with v*', () => {
+    const stub = gitStub({ mergedTags: 'v1.2.0\nwin7-x64-v1.0.36\nwin7-ia32-v1.0.2\n' })
+    expect(createDesktopVersionTag({ repositoryRoot: '.', prefix: 'win7-x64-v', run: stub.run })).toEqual({
+      tag: 'win7-x64-v1.0.37', version: '1.0.37', base: '1.0.36',
+    })
+    expect(createDesktopVersionTag({ repositoryRoot: '.', prefix: 'win7-ia32-v', run: stub.run })).toEqual({
+      tag: 'win7-ia32-v1.0.3', version: '1.0.3', base: '1.0.2',
+    })
+    expect(stub.created).toEqual([
+      ['tag', '-a', 'win7-x64-v1.0.37', '-m', 'HeyBuddy Win7 1.0.37'],
+      ['tag', '-a', 'win7-ia32-v1.0.3', '-m', 'HeyBuddy Win7 1.0.3'],
+    ])
+  })
 })

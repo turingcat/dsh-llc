@@ -91,4 +91,18 @@ describe('desktop changelog entry', () => {
     })
     expect(resolved).toEqual({ version: '1.0.10', fromExistingTag: true })
   })
+
+  it('forwards the requested tag prefix to the version planner', () => {
+    let seenPrefix: string | undefined
+    const resolved = resolveDesktopChangelogEntryVersion(undefined, {
+      repositoryRoot: '.',
+      prefix: 'win7-ia32-v',
+      plan: (options) => {
+        seenPrefix = options.prefix
+        return { existing: undefined, next: { tag: 'win7-ia32-v1.0.1', version: '1.0.1', base: undefined } }
+      },
+    })
+    expect(seenPrefix).toBe('win7-ia32-v')
+    expect(resolved).toEqual({ version: '1.0.1', fromExistingTag: false })
+  })
 })

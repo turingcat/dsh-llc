@@ -21,6 +21,8 @@ import { renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parse } from 'semver'
 import { planDesktopVersionTag } from './desktop-tag-version.ts'
+import { desktopVersionTagPrefix, type DesktopVersionTagPrefix } from './desktop-build-version-tag.ts'
+import { parseArgs } from 'node:util'
 import {
   DESKTOP_CHANGELOG_RELATIVE_PATH,
   readDesktopChangelog,
@@ -129,8 +131,7 @@ function writeDesktopChangelog(path: string, content: string): void {
 /**
  * 解析本次要补条目的版本：显式参数优先，缺省取版本 tag 计划。
  * @param request - 可选的显式版本参数。
- * @param options.repositoryRoot - 仓库根目录。
- * @param options.plan - 可注入的 tag 计划函数；缺省读取真实 git。
+ * @param options - 仓库根目录、可选 tag 计划注入函数及前缀。
  * @returns 条目版本号，及它是否来自 HEAD 上已有的 tag。
  * @throws Error 当参数非法或计划为空时。
  * @author logic
@@ -141,10 +142,11 @@ export function resolveDesktopChangelogEntryVersion(
   options: {
     readonly repositoryRoot: string
     readonly plan?: typeof planDesktopVersionTag
+    readonly prefix?: DesktopVersionTagPrefix | undefined
   },
 ): { readonly version: string; readonly fromExistingTag: boolean } {
   if (request !== undefined) return { version: parseDesktopChangelogVersion(request), fromExistingTag: false }
-  const plan = (options.plan ?? planDesktopVersionTag)({ repositoryRoot: options.repositoryRoot })
+  const plan = (options.plan ?? planDesktopVersionTag)({ repositoryRoot: options.repositoryRoot, prefix: options.prefix })
   const planned = plan.existing ?? plan.next
   if (planned === undefined) throw new Error('desktop changelog entry: version tag plan is empty')
   return { version: planned.version, fromExistingTag: plan.existing !== undefined }
@@ -153,7 +155,23 @@ export function resolveDesktopChangelogEntryVersion(
 /** 命令行入口：解析版本、幂等检查、写入条目并打印后续步骤。 */
 function main(): void {
   const repositoryRoot = REPOSITORY_ROOT
-  const { version, fromExistingTag } = resolveDesktopChangelogEntryVersion(process.argv[2], { repositoryRoot })
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { 'desktop-target': { type: 'string' } },
+  })
+  const desktopTarget = values['desktop-target']
+  if (
+    desktopTarget !== undefined
+    && desktopTarget !== 'win-x64'
+    && desktopTarget !== 'win7-x64'
+    && desktopTarget !== 'win7-ia32'
+  ) {
+    throw new Error(`desktop changelog entry: unknown --desktop-target ${desktopTarget}; expected win-x64, win7-x64, or win7-ia32`)
+  }
+  const { version, fromExistingTag } = resolveDesktopChangelogEntryVersion(positionals[0], {
+    repositoryRoot,
+    prefix: desktopVersionTagPrefix(desktopTarget),
+  })
   const path = join(repositoryRoot, DESKTOP_CHANGELOG_RELATIVE_PATH)
   const entries = readDesktopChangelog({ repositoryRoot })
   if (entries[0]?.version === version) {

@@ -21,12 +21,16 @@
 
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 import { gt, inc, parse } from 'semver'
 import {
+  DESKTOP_VERSION_TAG_PREFIX,
   assertTrackedTreeClean,
+  desktopVersionTagPrefix,
   parseDesktopVersionTag,
   readDesktopVersionTag,
   type DesktopVersionTag,
+  type DesktopVersionTagPrefix,
   type GitRunner,
 } from './desktop-build-version-tag.ts'
 
@@ -55,11 +59,13 @@ export interface DesktopVersionTagPlan {
   readonly next: DesktopVersionTagCreation | undefined
 }
 
-/** git 执行选项：仓库根目录、可选递增参数 + 可注入执行器。 */
+/** git 执行选项：仓库根目录、可选递增参数与 tag 前缀 + 可注入执行器。 */
 interface DesktopGitOptions {
   readonly repositoryRoot: string
   /** 递增参数：缺省 patch；或 patch/minor/major；或显式 SemVer 版本。 */
   readonly bump?: string | undefined
+  /** 版本 tag 前缀；缺省 `v`。 */
+  readonly prefix?: DesktopVersionTagPrefix | undefined
   readonly run?: (command: string, args: readonly string[]) => string
 }
 
@@ -96,12 +102,16 @@ function resolveBump(request: string | undefined): { readonly bump: 'patch' | 'm
  * @returns 递增所基于的最高历史版本与下一个版本。
  * @throws Error 当参数非法、显式版本不高于历史最高、或无法推导时。
  */
-function computeNextVersion(git: GitRunner, bump: string | undefined): { readonly base: string | undefined; readonly next: string } {
+function computeNextVersion(
+  git: GitRunner,
+  bump: string | undefined,
+  prefix: DesktopVersionTagPrefix,
+): { readonly base: string | undefined; readonly next: string } {
   // 只统计当前提交历史可达的 tag：别的分支上更高的版本不代表本线已发布。
   const history = git(['tag', '--list', '--merged', 'HEAD'])
     .split('\n').map(line => line.trim()).filter(line => line !== '')
   const published = history
-    .map(tag => parseDesktopVersionTag(tag))
+    .map(tag => parseDesktopVersionTag(tag, prefix))
     .filter((version): version is string => version !== undefined)
   const base = published.reduce<string | undefined>(
     (highest, version) => highest === undefined || gt(version, highest) ? version : highest,
@@ -131,10 +141,11 @@ function computeNextVersion(git: GitRunner, bump: string | undefined): { readonl
  */
 export function planDesktopVersionTag(options: DesktopGitOptions): DesktopVersionTagPlan {
   const git = gitRunnerFor(options)
-  const existing = readDesktopVersionTag(options.repositoryRoot, { git, whenMissing: 'undefined' })
+  const prefix = options.prefix ?? DESKTOP_VERSION_TAG_PREFIX
+  const existing = readDesktopVersionTag(options.repositoryRoot, { git, whenMissing: 'undefined', prefix })
   if (existing !== undefined) return { existing, next: undefined }
-  const { base, next } = computeNextVersion(git, options.bump)
-  const tag = `v${next}`
+  const { base, next } = computeNextVersion(git, options.bump, prefix)
+  const tag = `${prefix}${next}`
   if (git(['tag', '--list', tag]) !== '') {
     throw new Error(`desktop tag version: ${tag} already exists`)
   }
@@ -147,14 +158,15 @@ export function planDesktopVersionTag(options: DesktopGitOptions): DesktopVersio
  *
  * HEAD 已有版本 tag 时拒绝创建：同一提交没有新变更可发布，重复打 tag
  * 会产生歧义版本（构建读取时多 tag 报错）。
- * @param options - 仓库根目录、可选递增参数，以及可注入的 git 执行器。
+ * @param options - 仓库根目录、可选递增参数与 tag 前缀，以及可注入的 git 执行器。
  * @returns 创建结果；tag 已创建于当前 HEAD。
  * @throws Error 当 HEAD 已有版本 tag、树不干净、参数非法、显式版本不高
  *   于历史最高、或 tag 名已被占用时。
  */
 export function createDesktopVersionTag(options: DesktopGitOptions): DesktopVersionTagCreation {
   const git = gitRunnerFor(options)
-  const existing = readDesktopVersionTag(options.repositoryRoot, { git, whenMissing: 'undefined' })
+  const prefix = options.prefix ?? DESKTOP_VERSION_TAG_PREFIX
+  const existing = readDesktopVersionTag(options.repositoryRoot, { git, whenMissing: 'undefined', prefix })
   if (existing !== undefined) {
     throw new Error(`desktop tag version: HEAD already carries ${existing.tag}; `
       + 'commit changes first — a version is only published for new commits')
@@ -162,14 +174,31 @@ export function createDesktopVersionTag(options: DesktopGitOptions): DesktopVers
   const plan = planDesktopVersionTag(options)
   const creation = plan.next
   if (creation === undefined) throw new Error('desktop tag version: nothing to create')
-  git(['tag', '-a', creation.tag, '-m', `HeyBuddy ${creation.version}`])
+  const label = prefix === DESKTOP_VERSION_TAG_PREFIX ? 'HeyBuddy' : 'HeyBuddy Win7'
+  git(['tag', '-a', creation.tag, '-m', `${label} ${creation.version}`])
   return creation
 }
 
 if (process.argv[1] !== undefined && import.meta.filename === resolve(process.argv[1])) {
-  const creation = createDesktopVersionTag({ repositoryRoot: REPOSITORY_ROOT, bump: process.argv[2] })
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { 'desktop-target': { type: 'string' } },
+  })
+  const desktopTarget = values['desktop-target']
+  if (
+    desktopTarget !== undefined
+    && desktopTarget !== 'win-x64'
+    && desktopTarget !== 'win7-x64'
+    && desktopTarget !== 'win7-ia32'
+  ) {
+    throw new Error(`desktop tag version: unknown --desktop-target ${desktopTarget}; expected win-x64, win7-x64, or win7-ia32`)
+  }
+  const creation = createDesktopVersionTag({
+    repositoryRoot: REPOSITORY_ROOT,
+    bump: positionals[0],
+    prefix: desktopVersionTagPrefix(desktopTarget),
+  })
   const from = creation.base === undefined ? 'first release' : `after ${creation.base}`
   process.stdout.write(`desktop tag version: created ${creation.tag} (${from}); push it and package:\n`
-    + `  git push origin ${creation.tag}\n`
-    + '  powershell -NoProfile -ExecutionPolicy Bypass -File .\\build-desktop-unsigned.ps1\n')
+    + `  git push origin ${creation.tag}\n`)
 }

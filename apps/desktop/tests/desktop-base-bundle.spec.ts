@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -147,5 +147,105 @@ describe('Desktop base bundle', () => {
       version: '0.2.0-rc.2',
       files: [{ path: 'other/file.js', bytes: 1, sha256: validDigest }],
     })).toThrow(/unexpected bundle entry prefix/u)
+  })
+
+  it('round-trips target prebuilt bundles with overrides, Electron archive, runtime permissions, and pointer guards', () => {
+    withTempDirectory((root) => {
+      const base = createFixtureSources(root)
+      const packedOverrides = join(root, 'src-packed-overrides')
+      const electronArchive = join(root, 'src-electron.zip')
+      const runtime = join(root, 'src-runtime')
+      mkdirSync(packedOverrides, { recursive: true })
+      mkdirSync(join(runtime, 'bin'), { recursive: true })
+      mkdirSync(join(runtime, 'primary-runtime', 'dependencies', 'node', 'bin'), { recursive: true })
+      writeFileSync(join(packedOverrides, 'node-pty-1.1.0-win7-ia32.tgz'), 'fixture-override')
+      writeFileSync(electronArchive, 'fixture-electron-zip')
+      writeFileSync(join(runtime, 'versions.json'), '{"schemaVersion":1,"node":"24.22.3","pnpm":"11.7.0"}\n')
+      const launcherPath = join(runtime, 'bin', 'node')
+      writeFileSync(launcherPath, '#!/bin/sh\necho ok\n')
+      if (process.platform !== 'win32') chmodSync(launcherPath, 0o755)
+
+      const pointerPath = join(runtime, 'primary-runtime', 'dependencies', 'node', 'bin', 'electron-executable.path')
+      const win7Overlay = join(root, 'src-win7-overlay')
+      mkdirSync(join(win7Overlay, 'files'), { recursive: true })
+      writeFileSync(join(win7Overlay, 'manifest.json'), '{"schemaVersion":1,"entries":[]}\n')
+      writeFileSync(join(win7Overlay, 'files', 'dshw7.dll'), 'fixture-shim')
+      writeFileSync(pointerPath, '/abs/host/electron\n')
+      expect(() => createDesktopBaseBundleDirectory({
+        ...base,
+        packedOverrides,
+        electronArchive,
+        runtime,
+      }, join(root, 'leaked-bundle'), {
+        version: '0.2.0-rc.2',
+        target: 'kylin-x64',
+        platform: 'linux',
+        arch: 'x64',
+        electronVersion: '44.11.6',
+        nodeVersion: '24.22.3',
+      })).toThrow(/electron-executable\.path/u)
+      rmSync(pointerPath)
+
+      const bundleDir = join(root, 'target-bundle-dir')
+      const manifest = createDesktopBaseBundleDirectory({
+        ...base,
+        packedOverrides,
+        electronArchive,
+        runtime,
+        win7Overlay,
+      }, bundleDir, {
+        version: '0.2.0-rc.2',
+        target: 'kylin-x64',
+        platform: 'linux',
+        arch: 'x64',
+        electronVersion: '44.11.6',
+        nodeVersion: '24.22.3',
+      })
+
+      expect(manifest.target).toBe('kylin-x64')
+      expect(manifest.platform).toBe('linux')
+      expect(manifest.arch).toBe('x64')
+      expect(manifest.electronVersion).toBe('44.11.6')
+      expect(manifest.nodeVersion).toBe('24.22.3')
+      expect(manifest.files.some(file => file.path === 'electron/electron.zip')).toBe(true)
+      expect(manifest.files.some(file => file.path === 'packed/overrides/node-pty-1.1.0-win7-ia32.tgz')).toBe(true)
+      expect(manifest.files.some(file => file.path === 'win7-overlay/manifest.json')).toBe(true)
+      expect(manifest.files.some(file => file.path === 'win7-overlay/files/dshw7.dll')).toBe(true)
+      if (process.platform !== 'win32') {
+        expect(manifest.files.find(file => file.path === 'runtime/bin/node')?.executable).toBe(true)
+      }
+
+      const archivePath = join(root, 'dist', 'dsh-desktop-base-0.2.0-rc.2-kylin-x64.tar.gz')
+      packDesktopBaseBundleArchive(bundleDir, archivePath)
+
+      expect(() => verifyDesktopBaseBundle(archivePath, '0.2.0-rc.2', 'win7-ia32')).toThrow(/does not match expected win7-ia32/u)
+      expect(verifyDesktopBaseBundle(archivePath, '0.2.0-rc.2', 'kylin-x64')).toEqual(manifest)
+
+      const destinations = {
+        packedDsh: join(root, 'dest', 'packed', 'dsh'),
+        packedVendor: join(root, 'dest', 'packed', 'vendor'),
+        packedLandlock: join(root, 'dest', 'packed', 'landlock'),
+        packedOverrides: join(root, 'dest', 'packed', 'overrides'),
+        desktopLib: join(root, 'dest', 'lib'),
+        electronArchive: join(root, 'dest', 'downloads', 'electron.zip'),
+        runtime: join(root, 'dest', 'runtime'),
+        win7Overlay: join(root, 'dest', 'win7-overlay'),
+      }
+      mkdirSync(destinations.packedOverrides, { recursive: true })
+      writeFileSync(join(destinations.packedOverrides, 'stale.tgz'), 'stale')
+      mkdirSync(destinations.win7Overlay, { recursive: true })
+      writeFileSync(join(destinations.win7Overlay, 'stale.dll'), 'stale-dll')
+
+      const restored = restoreDesktopBaseBundle(archivePath, destinations, '0.2.0-rc.2', 'kylin-x64')
+      expect(restored).toEqual(manifest)
+      expect(readFileSync(destinations.electronArchive, 'utf8')).toBe('fixture-electron-zip')
+      expect(readFileSync(join(destinations.packedOverrides, 'node-pty-1.1.0-win7-ia32.tgz'), 'utf8')).toBe('fixture-override')
+      expect(existsSync(join(destinations.packedOverrides, 'stale.tgz'))).toBe(false)
+      expect(readFileSync(join(destinations.win7Overlay, 'files', 'dshw7.dll'), 'utf8')).toBe('fixture-shim')
+      expect(existsSync(join(destinations.win7Overlay, 'stale.dll'))).toBe(false)
+      if (process.platform !== 'win32') {
+        expect(statSync(join(destinations.runtime, 'bin', 'node')).mode & 0o111).toBeGreaterThan(0)
+      }
+    })
   })
 })

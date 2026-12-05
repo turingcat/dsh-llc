@@ -65,17 +65,43 @@ describe('installer preparation preserves application dependencies', () => {
     }
   })
 
-  it('names unsigned Windows artifacts so they cannot pass for release builds', async () => {
+  it('names unsigned Windows artifacts and target-specific Win7/Kylin installers cleanly', async () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
-    const config = createElectronBuilderConfig({
+    const base = {
       DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
       DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+      DOWNLOAD_TEST_ORIGIN: 'https://updates.example.com',
+      DOWNLOAD_TEST_RELEASE_ID: '0123456789abcdef0123456789abcdef',
+    }
+    const winX64 = createElectronBuilderConfig({
+      ...base,
       DSH_DESKTOP_TARGET_PLATFORM: 'win32',
       DSH_DESKTOP_TARGET_ARCH: 'x64',
       DSH_DESKTOP_UNSIGNED: '1',
     }, 'win32', 'x64')
-    expect(config.artifactName).toBe('HeyBuddy-${version}-${os}-${arch}-unsigned.${ext}')
+    expect(winX64.artifactName).toBe('HeyBuddy-${version}-${os}-${arch}-unsigned.${ext}')
+
+    const win7Ia32 = createElectronBuilderConfig({
+      ...base,
+      DSH_DESKTOP_TARGET: 'win7-ia32',
+      DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN: 'http://127.0.0.1:3000',
+      DSH_DESKTOP_UNSIGNED: '1',
+    }, 'win32', 'x64')
+    expect(win7Ia32.artifactName).toBe('HeyBuddy-${version}-win7-ia32-unsigned.${ext}')
+    expect(win7Ia32.extraMetadata.dshDesktopTarget).toBe('win7-ia32')
+
+    const kylinArm = createElectronBuilderConfig({
+      ...base,
+      DSH_DESKTOP_TARGET: 'kylin-arm64',
+    }, 'linux', 'arm64')
+    expect(kylinArm.artifactName).toBe('HeyBuddy-${version}-kylin-arm64.${ext}')
+    expect(kylinArm.linux).toMatchObject({
+      executableName: 'heybuddy',
+      target: ['deb', 'tar.gz'],
+      category: 'Development',
+    })
+    expect(kylinArm.deb.depends).toEqual(expect.arrayContaining(['libgtk-3-0', 'libsecret-1-0']))
   })
 
   it('packages every preload entry point the shell loads', async () => {

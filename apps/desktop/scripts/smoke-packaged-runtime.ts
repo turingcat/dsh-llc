@@ -3,7 +3,7 @@ import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { DESKTOP_PRODUCT_NAME } from './desktop-release-environment.mjs'
 import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts'
 import { verifyWindowsCode } from './windows-runtime-signature.mjs'
@@ -14,13 +14,22 @@ import { isMacOSSelfSigned } from './macos-self-signed.mjs'
 const paths = resolveDesktopTargetBuildPaths()
 const { values } = parseArgs({ options: { unsigned: { type: 'boolean', default: false } }, allowPositionals: false })
 const target = resolveDesktopBuildTarget()
-const windows = target === 'win-x64'
-if (values.unsigned && !windows) throw new Error('desktop smoke: unsigned artifacts require Windows')
+const { platform, arch } = desktopTargetPlatform(target)
+const windows = platform === 'win32'
+const linux = platform === 'linux'
+if (values.unsigned && !windows && !linux) throw new Error('desktop smoke: unsigned artifacts require Windows or Linux')
 const artifacts = isMacOSSelfSigned(process.env) ? paths.selfSignedArtifacts : values.unsigned ? paths.unsignedArtifacts : paths.artifacts
-const application = windows ? join(artifacts, 'win-unpacked')
-  : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', `${DESKTOP_PRODUCT_NAME}.app`, 'Contents')
-const resources = join(application, windows ? 'resources' : 'Resources')
-const executable = windows ? join(application, `${DESKTOP_PRODUCT_NAME}.exe`) : join(application, 'MacOS', DESKTOP_PRODUCT_NAME)
+const application = windows
+  ? join(artifacts, arch === 'ia32' ? 'win-ia32-unpacked' : 'win-unpacked')
+  : linux
+    ? join(artifacts, arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked')
+    : join(artifacts, arch === 'arm64' ? 'mac-arm64' : 'mac', `${DESKTOP_PRODUCT_NAME}.app`, 'Contents')
+const resources = join(application, windows || linux ? 'resources' : 'Resources')
+const executable = windows
+  ? join(application, `${DESKTOP_PRODUCT_NAME}.exe`)
+  : linux
+    ? join(application, 'heybuddy')
+    : join(application, 'MacOS', DESKTOP_PRODUCT_NAME)
 const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
   resolveDesktopPackageTarget(target))
 if (windows && !values.unsigned) await verifyWindowsCode(application)

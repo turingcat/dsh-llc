@@ -6,9 +6,11 @@ import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } fro
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { downloadArtifact } from '@electron/get'
 import extractZip from 'extract-zip'
-import { resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { downloadPrimaryRuntimeAsset } from '../../../scripts/primary-runtime/prepare.ts'
+import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { downloadDesktopElectronArchive, resolveDesktopElectronExecutable } from './electron-distribution.mjs'
+import { isWin7Target, resolveWin7PwshDistribution } from './win7-runtime.mjs'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { prepareDesktopCli } from './prepare-cli.ts'
 import { prepareCommandLink } from './prepare-command-link.ts'
@@ -31,15 +33,13 @@ function preparePnpm(): string {
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { 'defer-primary-runtime-smoke': { type: 'boolean', default: false } } })
   const target = resolveDesktopBuildTarget()
-  const platform = target.startsWith('mac-') ? 'darwin' : 'win32'
-  const arch = target.endsWith('arm64') ? 'arm64' : 'x64'
-  const require = createRequire(import.meta.url)
-  const { version } = require('electron/package.json') as { version: string }
+  const { platform, arch } = desktopTargetPlatform(target)
   const archive = await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'download:electron',
-    () => downloadArtifact({ version, platform, arch, artifactName: 'electron', cacheRoot: BUILD_PATHS.downloads }))
+    () => downloadDesktopElectronArchive({ platform, arch, cacheRoot: BUILD_PATHS.downloads }))
   rmSync(BUILD_PATHS.electron, { recursive: true, force: true })
   await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'extract:electron', () => extractZip(archive, { dir: BUILD_PATHS.electron }))
-  const executable = join(BUILD_PATHS.electron, platform === 'win32' ? 'electron.exe' : 'Electron.app/Contents/MacOS/Electron')
+  const executable = resolveDesktopElectronExecutable(BUILD_PATHS.electron, platform)
+  if (platform !== 'win32') chmodSync(executable, 0o755)
   const nodeVersion = execFileSync(executable, ['-p', 'process.versions.node'], {
     encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
   }).trim()
@@ -48,6 +48,23 @@ async function main(): Promise<void> {
   rmSync(RUNTIME_ROOT, { recursive: true, force: true })
   mkdirSync(RUNTIME_ROOT, { recursive: true })
   const pnpmVersion = preparePnpm()
+  let win7UcrtSource: string | undefined
+  if (isWin7Target(target)) {
+    const pwsh = resolveWin7PwshDistribution(target, process.env)
+    const pwshArchive = pwsh.archive !== undefined
+      ? pwsh.archive
+      : await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'download:pwsh',
+        () => downloadPrimaryRuntimeAsset(pwsh.url, pwsh.sha256, BUILD_PATHS.downloads))
+    const pwshRoot = join(RUNTIME_ROOT, 'pwsh')
+    await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'extract:pwsh', () => extractZip(pwshArchive, { dir: pwshRoot }))
+    const pwshVersion = execFileSync(join(pwshRoot, 'pwsh.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'],
+      { encoding: 'utf8', windowsHide: true }).trim()
+    if (pwshVersion !== pwsh.version) {
+      throw new Error(`desktop runtime: Win7 PowerShell version ${pwshVersion} differs from locked ${pwsh.version}`)
+    }
+    win7UcrtSource = pwshRoot
+  }
   cpSync(join(import.meta.dirname, 'node-bin'), join(RUNTIME_ROOT, 'bin'), { recursive: true })
   chmodSync(join(RUNTIME_ROOT, 'bin', 'node'), 0o755)
   writeFileSync(join(RUNTIME_ROOT, 'versions.json'), `${JSON.stringify({
@@ -57,11 +74,15 @@ async function main(): Promise<void> {
   }, undefined, 2)}\n`)
   await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'prepare:cli',
     async () => prepareDesktopCli(join(RUNTIME_ROOT, 'cli'), platform))
-  if (macosMinimumVersion !== undefined) prepareCommandLink(join(RUNTIME_ROOT, 'cli'), arch, macosMinimumVersion)
+  if (macosMinimumVersion !== undefined && (arch === 'arm64' || arch === 'x64')) prepareCommandLink(join(RUNTIME_ROOT, 'cli'), arch, macosMinimumVersion)
   cpSync(join(import.meta.dirname, '..', 'lib', 'command-manager-entry.js'), join(RUNTIME_ROOT, 'cli', 'command-manager.js'))
   cpSync(join(import.meta.dirname, 'command-path.ps1'), join(RUNTIME_ROOT, 'cli', 'command-path.ps1'))
   await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'prepare:primary-runtime',
-    () => preparePrimaryRuntime({ deferSmoke: values['defer-primary-runtime-smoke'] }))
+    () => preparePrimaryRuntime({
+      deferSmoke: values['defer-primary-runtime-smoke'],
+      electronNode: { version: nodeVersion, executablePath: executable },
+      ...(win7UcrtSource === undefined ? {} : { win7UcrtSource }),
+    }))
 }
 
 await main()

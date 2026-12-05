@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { loadDesktopPackageEnvironment, validateDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
 import { resolveWindowsPackageSettings } from '../scripts/windows-package-settings.mjs'
 
-const WINDOWS = { platform: 'win32', arch: 'x64' } as const
-const MACOS = { platform: 'darwin', arch: 'arm64' } as const
+const WINDOWS = { platform: 'win32', arch: 'x64', name: 'win-x64' } as const
+const MACOS = { platform: 'darwin', arch: 'arm64', name: 'mac-arm64' } as const
+const LINUX = { platform: 'linux', arch: 'x64', name: 'kylin-x64' } as const
 const POLICY = { DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
   DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }) }
 const RELEASE = { ...POLICY, DSH_DESKTOP_APP_ID: 'com.example.desktop', DOWNLOAD_TEST_ORIGIN: 'https://updates.example.com',
@@ -283,6 +284,28 @@ describe('Desktop extension environment settings', () => {
         .toThrow(/DSH_DESKTOP_EXTRA_PLUGINS_DIR/u)
       expect(() => { validateDesktopPackageEnvironment({ ...base, DSH_DESKTOP_OA_SIDECAR_DIR: directory }, WINDOWS, { unsigned: true }) })
         .toThrow(/DSH_DESKTOP_OA_SIDECAR_DIR/u)
+    })
+  })
+
+  it('loads .env.linux for Linux targets, rejects Windows/macOS settings, and skips hardware signing requirements', async () => {
+    await withDirectory(async (directory) => {
+      await writeFile(join(directory, '.env.linux'), [
+        'DSH_DESKTOP_APP_ID=com.example.kylin',
+        'DSH_DESKTOP_AUTO_UPDATE_ENV=test',
+        'DOWNLOAD_TEST_ORIGIN=https://updates.example.com',
+        'DOWNLOAD_TEST_RELEASE_ID=0123456789abcdef0123456789abcdef',
+        'DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN=https://policy.example.com',
+        'DSH_DESKTOP_MANDATORY_UPDATE_CONFIG=\'{"allowedAuthOrigins":["https://login.example.com"]}\'',
+        '',
+      ].join('\n'))
+      const loaded = loadDesktopPackageEnvironment('linux', { DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'stale-pin' }, directory)
+      expect(loaded.DSH_DESKTOP_APP_ID).toBe('com.example.kylin')
+      expect(loaded.DSH_DESKTOP_WINDOWS_TOKEN_PIN).toBeUndefined()
+      expect(() => { validateDesktopPackageEnvironment(loaded, LINUX) }).not.toThrow()
+      expect(() => { validateDesktopPackageEnvironment(loaded, LINUX, { unsigned: true }) }).not.toThrow()
+
+      await writeFile(join(directory, '.env.linux'), 'DSH_DESKTOP_WINDOWS_TOKEN_PIN=forbidden\n')
+      expect(() => loadDesktopPackageEnvironment('linux', {}, directory)).toThrow(/unsupported setting DSH_DESKTOP_WINDOWS_TOKEN_PIN/u)
     })
   })
 })

@@ -8,10 +8,11 @@ import { join } from 'node:path'
  * @param destination - Physical runtime/cli directory prepared for the application.
  * @param platform - Target Desktop operating system.
  */
-export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32'): void {
-  const name = platform === 'win32' ? 'dsh.cmd' : 'dsh'
-  const command = join(destination, 'bin', name)
+export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux'): void {
+  const sourceName = platform === 'win32' ? 'dsh.cmd' : platform === 'linux' ? 'dsh-linux' : 'dsh'
+  const targetName = platform === 'win32' ? 'dsh.cmd' : 'dsh'
+  const command = join(destination, 'bin', targetName)
   mkdirSync(join(destination, 'bin'), { recursive: true })
-  copyFileSync(join(import.meta.dirname, '..', 'cli', name), command)
-  if (platform === 'darwin') chmodSync(command, 0o755)
+  copyFileSync(join(import.meta.dirname, '..', 'cli', sourceName), command)
+  if (platform !== 'win32') chmodSync(command, 0o755)
 }

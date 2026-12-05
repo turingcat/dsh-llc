@@ -612,7 +612,10 @@ class ResolutionRouter {
 
 function internalModules(): InternalModules {
   const require = createRequire(import.meta.url)
-  const addon = require('node-addon-require-builtin') as { requireBuiltin(moduleId: string): unknown }
+  // Exposed internals remain available when a custom Electron build is absent from the addon's supported builds.
+  const addon = process.execArgv.includes('--expose-internals')
+    ? { requireBuiltin: (moduleId: string): unknown => require(moduleId) }
+    : require('node-addon-require-builtin') as { requireBuiltin(moduleId: string): unknown }
   const esmModule = addon.requireBuiltin('internal/modules/esm/loader') as {
     getOrInitializeCascadedLoader(): ModuleLoaderV1 | ModuleLoaderV2
   }

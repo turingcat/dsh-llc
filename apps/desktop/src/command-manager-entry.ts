@@ -1,9 +1,11 @@
 /** Private command-management worker; macOS mutation targets are fixed before elevation. */
 
 import { spawn } from 'node:child_process'
+import { release } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CommandInstallationError, inspectFileCommand, installFileCommand, removeFileCommand } from './command-installation.ts'
+import { isPreWindows8, win7HostEnvironment } from './win7-environment.ts'
 
 const [operation, expected] = process.argv.slice(2)
 const fingerprint = expected ?? ''
@@ -23,9 +25,13 @@ try {
   } else if (process.platform === 'win32') {
     const systemRoot = process.env.SystemRoot ?? process.env.WINDIR
     if (systemRoot === undefined) throw new CommandInstallationError('ENOENT', 'Windows system directory is unavailable.')
-    const child = spawn(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    const environment = win7HostEnvironment(process.env, resources)
+    const powershell = isPreWindows8(release())
+      ? join(resources, 'runtime', 'pwsh', 'pwsh.exe')
+      : join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const child = spawn(powershell,
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(resources, 'runtime', 'cli', 'command-path.ps1')],
-      { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
+      { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true, env: environment })
     child.stdout.pipe(process.stdout)
     const exited = new Promise<number | null>((accept, reject) => {
       child.once('error', reject)

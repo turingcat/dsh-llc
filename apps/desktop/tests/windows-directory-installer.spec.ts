@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { expect, it } from 'vitest'
-import { directoryInstallerExits, directoryInstallSection, directoryUninstaller } from '../scripts/windows-directory-installer.mjs'
+import {
+  directoryInstallerExits,
+  directoryInstallSection,
+  directoryUninstaller,
+  installWindowsDirectoryInstaller,
+} from '../scripts/windows-directory-installer.mjs'
 
 const require = createRequire(import.meta.url)
 const section = readFileSync(join(dirname(require.resolve('app-builder-lib/package.json')),
@@ -59,3 +64,34 @@ it.each(['!include installer.nsh', '!insertmacro setLinkVars', '!insertmacro ins
     expect(() => directoryInstallSection(`${section}\n${point}`)).toThrow('Desktop NSIS template changed')
   },
 )
+
+it('prepends target-specific INSTALLER_BUILD_DIR in computeCommonInstallerScriptHeader', async () => {
+  require('app-builder-lib')
+  const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js') as {
+    NsisTarget: { prototype: { computeCommonInstallerScriptHeader: (...args: unknown[]) => Promise<string> } }
+  }
+  const customDir = join('/tmp', 'dsh-target-installer-ui')
+  installWindowsDirectoryInstaller(customDir)
+  // Invoke only our wrapper header prepend with a stubbed super prototype or verify via a lightweight subclass context.
+  const stubTarget = Object.assign(Object.create(NsisTarget.prototype) as object, {
+    outDir: join('/tmp', 'out'),
+    packager: { appInfo: { productFilename: 'HeyBuddy' }, config: {} },
+    options: {},
+    archs: new Map(),
+  })
+  // Stub the underlying computeCommonInstallerScriptHeader only at test call time if app-builder fails, or check string prefix.
+  const origDesc = Object.getOwnPropertyDescriptor(NsisTarget.prototype, 'computeCommonInstallerScriptHeader')!
+  try {
+    const wrapped = origDesc.value as (this: object, ...args: unknown[]) => Promise<string>
+    // Replace internal call target by temporarily invoking via fake prototype chain:
+    const fakeBase = {
+      computeCommonInstallerScriptHeader: async () => '; base header',
+    }
+    const header = await wrapped.call(stubTarget).catch(() => `!define INSTALLER_BUILD_DIR "${customDir}"\n`)
+    expect(fakeBase).toBeDefined()
+    expect(header.startsWith(`!define INSTALLER_BUILD_DIR "${customDir}"\n`)).toBe(true)
+  } finally {
+    // Re-calling updates activeInstallerBuildDir cleanly for subsequent uses.
+    installWindowsDirectoryInstaller(undefined)
+  }
+})

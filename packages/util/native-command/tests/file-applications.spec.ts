@@ -1,5 +1,7 @@
 /** File association results and explicit handler authorization at the native command adapter. */
 import { readFile } from 'node:fs/promises'
+import os from 'node:os'
+import { syncBuiltinESMExports } from 'node:module'
 import { describe, expect, it, vi, onTestFinished } from 'vitest'
 import * as runner from '../src/runner.ts'
 import { nativeFileApplications, openNativeFileApplication } from '../src/file-applications.ts'
@@ -135,6 +137,22 @@ it('encodes Windows query and invocation data separately from native adapter sou
   expect(run.mock.calls[1]![1]).toEqual(['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', expect.any(String)])
   // PowerShell 5.1 reads a -File script as ANSI without the BOM.
   expect(scripts[1]!).toMatch(/^\uFEFF/)
+})
+
+it('runs Windows 7 association queries through the bundled PowerShell', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const release = vi.spyOn(os, 'release').mockReturnValue('6.1.7601')
+  Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' })
+  syncBuiltinESMExports()
+  try {
+    const run = vi.fn<runner.NativeCommandRunner>(async () => ({ stdout: '[]', stderr: '' }))
+    await nativeFileApplications('C:\\work\\file.txt', signal, { platform: 'win32', run })
+    expect(run.mock.calls[0]?.[0]).toBe('pwsh.exe')
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor)
+    release.mockRestore()
+    syncBuiltinESMExports()
+  }
 })
 
 it('keeps the complete Windows command line below the CreateProcess limit for long multibyte paths', async () => {

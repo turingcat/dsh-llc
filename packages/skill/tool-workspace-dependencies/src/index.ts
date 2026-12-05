@@ -1,6 +1,6 @@
 /** Model-facing query for a bundled Python, Node.js, and pnpm payload, in place or installed under the Harness home. */
 
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -40,6 +40,8 @@ export interface PrimaryRuntimeManifest {
   readonly python: string
   /** Absent when the payload ships no Node.js. */
   readonly node?: string
+  /** Optional Node execution mode (`'standalone'` binary or `'electron'` `ELECTRON_RUN_AS_NODE` launcher). */
+  readonly nodeRuntime?: 'standalone' | 'electron'
   /** Bundled pnpm version; requires a bundled Node.js executable. */
   readonly pnpm?: string
   /** All recorded Python distribution versions; empty for legacy files without a distribution map. */
@@ -86,14 +88,15 @@ export function parsePrimaryRuntime(value: unknown): PrimaryRuntimeManifest {
   if (!isRecord(versions) || (legacy && ['python', 'node', 'pnpm'].some(key => value[key] !== undefined))) {
     throw new Error('primary runtime: invalid metadata')
   }
-  const { desktopVersion, platform, arch, payloadDigest } = value
+  const { desktopVersion, platform, arch, payloadDigest, nodeRuntime } = value
   const { python, node, pnpm } = versions
   const pythonPackages = value.pythonPackages === undefined && legacy ? {} : value.pythonPackages
   if (typeof desktopVersion !== 'string' || desktopVersion.length === 0
     || typeof platform !== 'string' || !PLATFORMS.includes(platform)
-    || typeof arch !== 'string' || !['x64', 'arm64'].includes(arch)
+    || typeof arch !== 'string' || !['x64', 'arm64', 'ia32'].includes(arch)
     || !isVersion(python)
     || (node !== undefined && !isVersion(node))
+    || (nodeRuntime !== undefined && (node === undefined || (nodeRuntime !== 'standalone' && nodeRuntime !== 'electron')))
     || (pnpm !== undefined && (!isVersion(pnpm) || node === undefined))
     || (payloadDigest !== undefined && (typeof payloadDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(payloadDigest)))
     || !isDistributionMap(pythonPackages)) {
@@ -117,6 +120,7 @@ export function parsePrimaryRuntime(value: unknown): PrimaryRuntimeManifest {
     ...(payloadDigest === undefined ? {} : { payloadDigest }),
     python,
     ...(node === undefined ? {} : { node }),
+    ...(nodeRuntime === undefined ? {} : { nodeRuntime }),
     ...(pnpm === undefined ? {} : { pnpm }),
     pythonPackages,
   }
@@ -178,10 +182,33 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+/**
+ * Determine whether a primary runtime manifest can execute on the given host platform and CPU architecture.
+ * @param manifest - Runtime target platform and architecture.
+ * @param hostPlatform - Host operating system (`process.platform`).
+ * @param hostArch - Host CPU architecture (`process.arch`).
+ * @returns True when native execution (or WOW64 ia32-on-win32-x64) is supported.
+ */
+export function isCompatiblePrimaryRuntimeHost(
+  manifest: Pick<PrimaryRuntimeManifest, 'platform' | 'arch'>,
+  hostPlatform: string,
+  hostArch: string,
+): boolean {
+  return manifest.platform === hostPlatform
+    && (manifest.arch === hostArch || (hostPlatform === 'win32' && hostArch === 'x64' && manifest.arch === 'ia32'))
+}
+
 async function compatibleManifest(source: string): Promise<PrimaryRuntimeManifest> {
   const manifest = await readPrimaryRuntime(source)
-  if (manifest.platform !== process.platform || manifest.arch !== process.arch) throw new Error('primary runtime: incompatible platform or architecture')
+  if (!isCompatiblePrimaryRuntimeHost(manifest, process.platform, process.arch)) {
+    throw new Error('primary runtime: incompatible platform or architecture')
+  }
   return manifest
+}
+
+async function syncElectronNodeExecutablePointer(paths: WorkspaceDependencies, manifest: PrimaryRuntimeManifest): Promise<void> {
+  if (manifest.nodeRuntime !== 'electron' || paths.node === undefined || process.versions.electron === undefined) return
+  await writeFile(join(dirname(paths.node), 'electron-executable.path'), `${process.execPath}\n`, 'utf8')
 }
 
 /**
@@ -211,6 +238,7 @@ export async function installPrimaryRuntime(source: string, root: string): Promi
   if (await exists(join(root, 'runtime.json')) && JSON.stringify(await readPrimaryRuntime(root)) === JSON.stringify(manifest)) {
     const paths = workspaceDependencyPaths(root, manifest)
     await validatePayloadEntries(paths)
+    await syncElectronNodeExecutablePointer(paths, manifest)
     return paths
   }
   const staging = await mkdtemp(join(dirname(root), '.primary-runtime-'))
@@ -229,7 +257,9 @@ export async function installPrimaryRuntime(source: string, root: string): Promi
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
-  return workspaceDependencyPaths(root, manifest)
+  const installedPaths = workspaceDependencyPaths(root, manifest)
+  await syncElectronNodeExecutablePointer(installedPaths, manifest)
+  return installedPaths
 }
 
 /**

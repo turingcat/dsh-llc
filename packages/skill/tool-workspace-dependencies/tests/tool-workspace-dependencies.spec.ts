@@ -13,7 +13,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import * as workspaceDependencies from '../src/index.ts'
-import { installPrimaryRuntime, parsePrimaryRuntime, readPrimaryRuntime, resolvePrimaryRuntime, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '../src/index.ts'
+import { installPrimaryRuntime, isCompatiblePrimaryRuntimeHost, parsePrimaryRuntime, readPrimaryRuntime, resolvePrimaryRuntime, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '../src/index.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -266,8 +266,8 @@ async function tool(config: workspaceDependencies.Config) {
   }
 }
 
-it.each([null, [], { desktopVersion: '' }, { platform: 'unsupported' }, { arch: 'ia32' },
-  { python: undefined }, { python: 3 }, { node: 24 }, { pnpm: 'latest' }, { payloadDigest: 1 },
+it.each([null, [], { desktopVersion: '' }, { platform: 'unsupported' }, { arch: 'mips' },
+  { python: undefined }, { python: 3 }, { node: 24 }, { nodeRuntime: 'invalid' }, { pnpm: 'latest' }, { payloadDigest: 1 },
   { pythonPackages: undefined }, { pythonPackages: null }, { pythonPackages: 3 }, { pythonPackages: { numpy: 3 } },
   { desktopVersion: 1 }, { platform: ['linux'] }, { arch: ['x64'] },
 ])('rejects malformed manifest fields: %j', async (invalid) => {
@@ -424,4 +424,60 @@ it.each(['flat', 'legacy'])('rejects pnpm without a Node.js interpreter in %s me
   const { manifest } = await fixture()
   const { node: _node, ...input } = manifest
   expect(() => parsePrimaryRuntime(format === 'legacy' ? legacyManifest(input) : input)).toThrow('invalid metadata')
+})
+
+it('accepts ia32 architecture and WOW64 win32-ia32 execution on Windows x64 hosts only', () => {
+  expect(isCompatiblePrimaryRuntimeHost({ platform: 'win32', arch: 'ia32' }, 'win32', 'x64')).toBe(true)
+  expect(isCompatiblePrimaryRuntimeHost({ platform: 'win32', arch: 'ia32' }, 'win32', 'ia32')).toBe(true)
+  expect(isCompatiblePrimaryRuntimeHost({ platform: 'win32', arch: 'ia32' }, 'win32', 'arm64')).toBe(false)
+  expect(isCompatiblePrimaryRuntimeHost({ platform: 'win32', arch: 'ia32' }, 'darwin', 'x64')).toBe(false)
+  expect(parsePrimaryRuntime({
+    desktopVersion: '1.0.0',
+    platform: 'win32',
+    arch: 'ia32',
+    python: '3.11.18',
+    node: '24.22.3',
+    nodeRuntime: 'electron',
+    pnpm: '11.7.0',
+    pythonPackages: { numpy: '1.26.4' },
+  })).toMatchObject({ platform: 'win32', arch: 'ia32', nodeRuntime: 'electron' })
+  expect(() => parsePrimaryRuntime({
+    desktopVersion: '1.0.0',
+    platform: 'win32',
+    arch: 'ia32',
+    python: '3.11.18',
+    nodeRuntime: 'electron',
+    pythonPackages: {},
+  })).toThrow('invalid metadata')
+})
+
+it('writes and refreshes electron-executable.path only under Electron with nodeRuntime="electron"', async () => {
+  const { source, root, manifest } = await fixture()
+  const electronManifest: PrimaryRuntimeManifest = { ...manifest, nodeRuntime: 'electron' }
+  await writeFile(join(source, 'runtime.json'), JSON.stringify(electronManifest))
+  const pointer = join(root, 'dependencies', 'node', 'bin', 'electron-executable.path')
+  const versions = process.versions as Record<string, string | undefined>
+  const previousElectron = versions.electron
+  try {
+    delete versions.electron
+    await installPrimaryRuntime(source, root)
+    await expect(readFile(pointer, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+    versions.electron = '44.11.6'
+    await installPrimaryRuntime(source, root)
+    expect(await readFile(pointer, 'utf8')).toBe(`${process.execPath}\n`)
+
+    const updatedSource = { ...electronManifest, payloadDigest: 'c'.repeat(64) }
+    await writeFile(join(source, 'runtime.json'), JSON.stringify(updatedSource))
+    await rm(pointer)
+    await installPrimaryRuntime(source, root)
+    expect(await readFile(pointer, 'utf8')).toBe(`${process.execPath}\n`)
+
+    await writeFile(join(source, 'runtime.json'), JSON.stringify({ ...manifest, nodeRuntime: 'standalone' }))
+    await installPrimaryRuntime(source, root)
+    await expect(readFile(pointer, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    if (previousElectron === undefined) delete versions.electron
+    else versions.electron = previousElectron
+  }
 })

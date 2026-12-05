@@ -1,11 +1,27 @@
 import { writeFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
+import extractZip from 'extract-zip'
 import { packageTarget, parseDesktopPackageInvocation } from '../scripts/package-target.ts'
 import { withMacOSNotarizationProxy } from '../scripts/macos-notarization-proxy.ts'
 import { packageMacOSArtifacts } from '../scripts/package-macos.ts'
 import { withWindowsSigningStage } from '../scripts/windows-signing-stage.mjs'
 import { prepareWindowsSignatureCacheDirectory } from '../scripts/windows-signature-cache-directory.mjs'
 import { restoreDesktopBaseBundle } from '../scripts/desktop-base-bundle.ts'
+import { smokePrimaryRuntime } from '../scripts/prepare-primary-runtime.ts'
+import { prepareWin7NodePtyOverride } from '../scripts/prepare-win7-node-pty.ts'
+import { prepareWin7Overlay } from '../scripts/prepare-win7-overlay.ts'
+
+vi.mock('extract-zip', () => ({ default: vi.fn(async () => {}) }))
+vi.mock('../scripts/prepare-primary-runtime.ts', () => ({
+  preparePrimaryRuntime: vi.fn(async () => {}),
+  smokePrimaryRuntime: vi.fn(),
+}))
+vi.mock('../scripts/prepare-win7-node-pty.ts', () => ({
+  prepareWin7NodePtyOverride: vi.fn(async () => '/fixture/node-pty-1.1.0.tgz'),
+}))
+vi.mock('../scripts/prepare-win7-overlay.ts', () => ({
+  prepareWin7Overlay: vi.fn(async () => ({ schemaVersion: 1 as const, pins: {}, entries: [] })),
+}))
 
 vi.mock('../scripts/desktop-base-bundle.ts', () => ({
   DESKTOP_BASE_BUNDLE_ENV: 'DSH_DESKTOP_BASE_BUNDLE',
@@ -243,4 +259,70 @@ it('restores a verified prebuilt base bundle and skips workspace core build and 
   expect(stages).toContain('run prepare:dsh')
   expect(stages).toContain('exec electron-builder --config electron-builder.config.mjs --win --x64 --publish never')
   expect(stages).toContain('exec tsx scripts/smoke-packaged-runtime.ts --unsigned')
+})
+
+it('extracts prebuilt target base bundles and skips run prepare:runtime for Kylin targets', async () => {
+  vi.mocked(restoreDesktopBaseBundle).mockReturnValueOnce({
+    schemaVersion: 1,
+    version: '0.2.0-rc.2',
+    target: 'kylin-x64',
+    platform: 'linux',
+    arch: 'x64',
+    electronVersion: '44.11.6',
+    nodeVersion: '24.22.3',
+    files: [
+      { path: 'desktop-lib/command-manager-entry.js', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'desktop-lib/main.js', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'electron/electron.zip', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'packed/dsh/dsh.tgz', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'packed/landlock/entry.tgz', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'packed/vendor/cordis.tgz', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'runtime/versions.json', bytes: 1, sha256: '0'.repeat(64) },
+    ],
+  })
+  const { run, stages } = supervisor()
+  await packageTarget(parseDesktopPackageInvocation(['kylin-x64', '--unsigned', '--base-bundle', '/fixture/kylin-base.tar.gz'], 'linux', 'x64'), {
+    ...environment,
+    DSH_DESKTOP_EXTRA_PLUGINS_DIR: '/fixture/empty-plugins',
+  }, run)
+  expect(vi.mocked(extractZip)).toHaveBeenCalledOnce()
+  expect(vi.mocked(smokePrimaryRuntime)).toHaveBeenCalledOnce()
+  expect(stages).not.toContain('run prepare:runtime')
+  expect(stages).toContain('run prepare:packages')
+  expect(stages).toContain('run prepare:dsh')
+  expect(stages).toContain('exec electron-builder --config electron-builder.config.mjs --linux --x64 --publish never')
+  expect(stages).toContain('exec tsx scripts/smoke-packaged-runtime.ts --unsigned')
+})
+
+it('restores win7Overlay from prebuilt Win7 base bundles and prepares Win7 overrides/overlay when building locally', async () => {
+  vi.mocked(restoreDesktopBaseBundle).mockReturnValueOnce({
+    schemaVersion: 1,
+    version: '0.2.0-rc.2',
+    target: 'win7-x64',
+    platform: 'win32',
+    arch: 'x64',
+    electronVersion: '44.11.6',
+    nodeVersion: '24.22.3',
+    files: [
+      { path: 'desktop-lib/main.js', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'electron/electron.zip', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'runtime/versions.json', bytes: 1, sha256: '0'.repeat(64) },
+      { path: 'win7-overlay/manifest.json', bytes: 1, sha256: '0'.repeat(64) },
+    ],
+  })
+  const prebuilt = supervisor()
+  await packageTarget(parseDesktopPackageInvocation(['win7-x64', '--unsigned', '--base-bundle', '/fixture/win7-x64.tar.gz'], 'win32', 'x64'), {
+    ...environment,
+    DSH_DESKTOP_EXTRA_PLUGINS_DIR: '/fixture/empty-plugins',
+  }, prebuilt.run)
+  expect(vi.mocked(restoreDesktopBaseBundle).mock.calls[0]?.[1]).toHaveProperty('win7Overlay')
+  expect(prepareWin7Overlay).not.toHaveBeenCalled()
+
+  vi.clearAllMocks()
+  const local = supervisor()
+  await packageTarget(parseDesktopPackageInvocation(['win7-ia32', '--unsigned'], 'win32', 'x64'), {
+    ...environment,
+  }, local.run)
+  expect(prepareWin7NodePtyOverride).toHaveBeenCalledWith(expect.objectContaining({ target: 'win7-ia32' }))
+  expect(prepareWin7Overlay).toHaveBeenCalledWith(expect.objectContaining({ target: 'win7-ia32' }))
 })

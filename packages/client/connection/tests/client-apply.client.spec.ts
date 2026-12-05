@@ -73,6 +73,28 @@ async function mount(): Promise<ConnectionHandle> {
 }
 
 describe('connection client apply', () => {
+  it.each([true, false])('keeps a shell-owned local carrier connected with initial network availability %s', async (online) => {
+    vi.useFakeTimers()
+    const browser = new BrowserNetworkProbe()
+    browser.navigator.onLine = online
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('__DSH_TRANSPORT__', { networkIndependent: true })
+    const handle = await mount()
+    installGeneration(handle)
+    const loop = handle.start({})
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(handle.state.getSnapshot()).toBe('connected')
+      browser.setOnline(true)
+      browser.setOnline(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(handle.state.getSnapshot()).toBe('connected')
+      expect(handle.generation.getSnapshot()?.id).toBe(1)
+    } finally {
+      loop.stop()
+    }
+  })
+
   it('uses Host bootstrap timing when Gateway starts without overrides', async () => {
     vi.useFakeTimers()
     vi.stubGlobal('__DSH_CONNECTION_RECOVERY__', {

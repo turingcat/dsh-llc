@@ -18,13 +18,18 @@ import { DESKTOP_BUILD_VERSION_SOURCE_TAG, validateDesktopBuildVersion, validate
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 const TARGETS = {
-  'mac-arm64': { platform: 'darwin', arch: 'arm64', os: 'mac' },
-  'mac-x64': { platform: 'darwin', arch: 'x64', os: 'mac' },
-  'win-x64': { platform: 'win32', arch: 'x64', os: 'win' },
+  'mac-arm64': { platform: 'darwin', arch: 'arm64', os: 'mac', artifactTarget: 'mac-arm64' },
+  'mac-x64': { platform: 'darwin', arch: 'x64', os: 'mac', artifactTarget: 'mac-x64' },
+  'win-x64': { platform: 'win32', arch: 'x64', os: 'win', artifactTarget: 'win-x64' },
+  'win7-ia32': { platform: 'win32', arch: 'ia32', os: 'win', artifactTarget: 'win7-ia32' },
+  'win7-x64': { platform: 'win32', arch: 'x64', os: 'win', artifactTarget: 'win7-x64' },
+  'kylin-x64': { platform: 'linux', arch: 'x64', os: 'linux', artifactTarget: 'kylin-x64' },
+  'kylin-arm64': { platform: 'linux', arch: 'arm64', os: 'linux', artifactTarget: 'kylin-arm64' },
 } as const satisfies Record<DesktopPackageTargetName, {
   readonly platform: NodeJS.Platform
   readonly arch: string
   readonly os: string
+  readonly artifactTarget: string
 }>
 
 /** One local file and its final object metadata. */
@@ -194,7 +199,7 @@ export async function createDesktopUploadPlan(
     throw new Error(`desktop upload: desktop version ${desktopVersion} does not match current dsh version ${dshVersion}`)
   }
 
-  const update = resolveDesktopUploadConfig(environment, target.platform, target.arch)
+  const update = resolveDesktopUploadConfig(environment, target.platform, target.arch, targetName)
   const buildRecord = await jsonFile(
     join(artifactsRoot, desktopBuildRecordFilename(targetName)),
     `${targetName} package completion record`,
@@ -244,8 +249,8 @@ export async function createDesktopUploadPlan(
     throw new Error(`desktop upload: ${metadataFilename}.files must contain exactly one target update file`)
   }
 
-  const base = `HeyBuddy-${buildVersion}-${target.os}-${target.arch}`
-  const updaterExtension = target.platform === 'darwin' ? 'zip' : 'exe'
+  const base = `HeyBuddy-${buildVersion}-${target.artifactTarget}`
+  const updaterExtension = target.platform === 'darwin' ? 'zip' : target.platform === 'linux' ? 'tar.gz' : 'exe'
   const updaterInfo = updateFileInfo(metadata.files[0], `${metadataFilename}.files[0]`, `${base}.${updaterExtension}`)
   const updaterPath = await verifyChecksummedArtifact(artifactsRoot, updaterInfo)
   const artifacts: DesktopUploadArtifact[] = []
@@ -261,8 +266,14 @@ export async function createDesktopUploadPlan(
       uploadArtifact(updaterPath, binaryPrefix, 'application/zip'),
       uploadArtifact(blockmapPath, binaryPrefix, 'application/octet-stream'),
     )
-  }
-  else {
+  } else if (target.platform === 'linux') {
+    const debPath = await requireArtifact(artifactsRoot, `${base}.deb`)
+    installerArtifact = uploadArtifact(debPath, binaryPrefix, 'application/vnd.debian.binary-package')
+    artifacts.push(
+      installerArtifact,
+      uploadArtifact(updaterPath, binaryPrefix, 'application/gzip'),
+    )
+  } else {
     const blockmapPath = await requireArtifact(artifactsRoot, `${base}.exe.blockmap`)
     installerArtifact = uploadArtifact(
       updaterPath,
@@ -288,7 +299,13 @@ export async function createDesktopUploadPlan(
     const stableFilename = metadataFilename.replace('nightly', 'latest')
     artifacts.push({ ...channelArtifact, filename: stableFilename, key: `${update.keyPrefix}/${stableFilename}` })
   }
-  const latestFilename = `dsh-latest-${target.platform === 'darwin' ? 'macos' : 'windows'}-${target.arch}.${target.platform === 'darwin' ? 'dmg' : 'exe'}`
+  const latestFilename = target.platform === 'darwin'
+    ? `dsh-latest-macos-${target.arch}.dmg`
+    : target.platform === 'linux'
+      ? `dsh-latest-${targetName}.deb`
+      : targetName === 'win-x64'
+        ? 'dsh-latest-windows-x64.exe'
+        : `dsh-latest-${targetName}.exe`
   const latestKey = `desktop/${latestFilename}`
   return {
     environment: update.environment,

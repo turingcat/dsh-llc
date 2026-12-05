@@ -24,7 +24,7 @@ const FILE_SETTINGS = ['DSH_DESKTOP_WINDOWS_CER_FILE', 'DSH_DESKTOP_WINDOWS_SIGN
 
 /**
  * Read the target's required UTF-8 dotenv file; release settings never fall back to ambient values.
- * @param {'win32' | 'darwin'} platform Target platform.
+ * @param {'win32' | 'darwin' | 'linux'} platform Target platform.
  * @param {NodeJS.ProcessEnv} environment Parent environment, retained only for unrelated build tools.
  * @param {string} appRoot Desktop application directory; relative credential paths resolve here.
  * @param {{ selfSigned?: boolean }} options Explicit local signing mode; its optional file contains no release credentials.
@@ -33,7 +33,7 @@ const FILE_SETTINGS = ['DSH_DESKTOP_WINDOWS_CER_FILE', 'DSH_DESKTOP_WINDOWS_SIGN
 export function loadDesktopPackageEnvironment(platform, environment = process.env, appRoot = APP_ROOT, options = {}) {
   const selfSigned = options.selfSigned === true
   if (selfSigned && platform !== 'darwin') throw new Error('desktop package: self-signed requires macOS')
-  const path = join(appRoot, selfSigned ? '.env.macos.self-signed' : platform === 'win32' ? '.env.windows' : '.env.macos')
+  const path = join(appRoot, selfSigned ? '.env.macos.self-signed' : platform === 'win32' ? '.env.windows' : platform === 'linux' ? '.env.linux' : '.env.macos')
   let contents
   try {
     contents = readFileSync(path, 'utf8')
@@ -50,12 +50,12 @@ export function loadDesktopPackageEnvironment(platform, environment = process.en
     // Parser diagnostics can contain credential-bearing input.
     throw new Error(`desktop package: invalid dotenv syntax in ${path}`)
   }
-  const platformSetting = platform === 'win32' ? WINDOWS_SETTING : MACOS_SETTING
+  const platformSetting = platform === 'win32' ? WINDOWS_SETTING : platform === 'darwin' ? MACOS_SETTING : undefined
   for (const name of Object.keys(settings)) {
     if (selfSigned && !/^DSH_DESKTOP_(?:APP_ID|NPM_REGISTRY|BASE_BUNDLE|BUILTIN_BUNDLES|EXTRA_PLUGINS_DIR|OA_SIDECAR_DIR|AUTH_NAMESPACE|PRODUCT_ID|PRODUCT_URL|MACOS_(?:PACK_CONCURRENCY|DOWNLOAD_PROXY))$/u.test(name)) {
       throw new Error(`desktop package: unsupported local setting ${name} in ${path}`)
     }
-    if (!SHARED_SETTING.test(name) && !platformSetting.test(name)) {
+    if (!SHARED_SETTING.test(name) && !(platformSetting !== undefined && platformSetting.test(name))) {
       throw new Error(`desktop package: unsupported setting ${name} in ${path}; use the platform template`)
     }
     if (settings[name].includes('\0')) throw new Error(`desktop package: ${name} cannot contain a NUL character`)
@@ -89,7 +89,7 @@ function requireReadableFile(environment, name) {
 /**
  * Validate release configuration before preparation without invoking a token or Apple's services.
  * @param {NodeJS.ProcessEnv} environment File-owned release settings.
- * @param {{ platform: 'win32' | 'darwin', arch: string }} target Selected release target.
+ * @param {{ platform: 'win32' | 'darwin' | 'linux', arch: string, name?: string }} target Selected release target.
  * @param {{ unsigned?: boolean, prepareOnly?: boolean, selfSigned?: boolean }} options Explicit packaging mode.
  * @returns {void}
  */
@@ -99,7 +99,7 @@ export function validateDesktopPackageEnvironment(environment, target, options =
   validateDesktopExtensionEnvironment(environment)
   if (!options.selfSigned) resolveDesktopPolicyEnvironment(environment)
   if (target.platform === 'darwin') resolveMacOSPackageSettings(environment)
-  else resolveWindowsPackageSettings(environment)
+  else if (target.platform === 'win32') resolveWindowsPackageSettings(environment)
   if (options.selfSigned) {
     if (target.platform !== 'darwin' || environment.DSH_DESKTOP_MACOS_SELF_SIGNED !== '1') {
       throw new Error('desktop package: self-signed requires an explicit macOS invocation')
@@ -107,7 +107,7 @@ export function validateDesktopPackageEnvironment(environment, target, options =
     return
   }
   if (options.unsigned) return
-  if (!options.prepareOnly) resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
+  if (!options.prepareOnly) resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch, target.name)
   if (target.platform === 'win32') {
     if (!options.prepareOnly) createWindowsTokenSigner({
       certificateFile: environment.DSH_DESKTOP_WINDOWS_CER_FILE,
@@ -116,7 +116,7 @@ export function validateDesktopPackageEnvironment(environment, target, options =
       keyContainer: environment.DSH_DESKTOP_WINDOWS_KEY_CONTAINER,
     })
     if (!options.prepareOnly) resolveWindowsSignatureCacheDirectory(environment)
-  } else {
+  } else if (target.platform === 'darwin') {
     resolveMacOSSigningEnvironment(environment)
     const strategies = [
       ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'],

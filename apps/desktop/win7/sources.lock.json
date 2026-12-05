@@ -1,0 +1,22 @@
+{
+  "source": {
+    "url": "https://github.com/factfinding/dsh-win7",
+    "revision": "84c9071a90a8c3b8f4bfe076ce72c9172979c0b4"
+  },
+  "ripgrep": {
+    "url": "https://github.com/BurntSushi/ripgrep.git",
+    "ref": "15.0.0",
+    "revision": "3a612f88b805e14aef45bfa43e25a54abc6297fc"
+  },
+  "rustToolchain": "1.91.1",
+  "powershell": {
+    "x64": {
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.2.24/PowerShell-7.2.24-win-x64.zip",
+      "sha256": "a1ccb6d8ad52f917470a136c3752af4465f261bcbe570cf44f52aa69ae6e867e"
+    },
+    "ia32": {
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.2.24/PowerShell-7.2.24-win-x86.zip",
+      "sha256": "6d9c88f5dcb0dad94d835329e9da104cd5e8aa4866c39c9a2f8303b4343a23a8"
+    }
+  }
+}

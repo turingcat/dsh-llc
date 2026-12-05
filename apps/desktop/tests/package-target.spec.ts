@@ -20,16 +20,32 @@ describe('desktop package target', () => {
     expect(() => parseDesktopPackageInvocation(['mac-arm64', '--self-signed', '--unsigned'], 'darwin', 'arm64'))
       .toThrow(/cannot combine/u)
   })
-  it('selects matching runtime and electron-builder architectures', () => {
+  it('selects matching runtime and electron-builder architectures across all 7 targets and aliases', () => {
     expect(resolveDesktopPackageTarget('mac-arm64', 'darwin', 'arm64')).toMatchObject({
-      platform: 'darwin', arch: 'arm64', builderPlatform: '--mac', builderArch: '--arm64',
+      name: 'mac-arm64', platform: 'darwin', arch: 'arm64', builderPlatform: '--mac', builderArch: '--arm64',
     })
     expect(resolveDesktopPackageTarget('mac-x64', 'darwin', 'x64')).toMatchObject({
-      platform: 'darwin', arch: 'x64', builderPlatform: '--mac', builderArch: '--x64',
+      name: 'mac-x64', platform: 'darwin', arch: 'x64', builderPlatform: '--mac', builderArch: '--x64',
     })
     expect(resolveDesktopPackageTarget('win-x64', 'win32', 'x64')).toMatchObject({
-      platform: 'win32', arch: 'x64', builderPlatform: '--win', builderArch: '--x64',
+      name: 'win-x64', platform: 'win32', arch: 'x64', builderPlatform: '--win', builderArch: '--x64',
     })
+    expect(resolveDesktopPackageTarget('win10-x64', 'win32', 'x64').name).toBe('win-x64')
+    expect(resolveDesktopPackageTarget('win7-x64', 'win32', 'x64')).toMatchObject({
+      name: 'win7-x64', platform: 'win32', arch: 'x64', builderPlatform: '--win', builderArch: '--x64',
+    })
+    expect(resolveDesktopPackageTarget('win7-ia32', 'win32', 'x64')).toMatchObject({
+      name: 'win7-ia32', platform: 'win32', arch: 'ia32', builderPlatform: '--win', builderArch: '--ia32',
+    })
+    expect(resolveDesktopPackageTarget('win-ia32', 'win32', 'x64').name).toBe('win7-ia32')
+    expect(resolveDesktopPackageTarget('kylin-x64', 'linux', 'x64')).toMatchObject({
+      name: 'kylin-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64',
+    })
+    expect(resolveDesktopPackageTarget('linux-x64', 'linux', 'x64').name).toBe('kylin-x64')
+    expect(resolveDesktopPackageTarget('kylin-arm64', 'linux', 'arm64')).toMatchObject({
+      name: 'kylin-arm64', platform: 'linux', arch: 'arm64', builderPlatform: '--linux', builderArch: '--arm64',
+    })
+    expect(resolveDesktopPackageTarget('linux-arm64', 'linux', 'arm64').name).toBe('kylin-arm64')
   })
 
   it('allows an Apple Silicon host to build the Intel target through Rosetta', () => {
@@ -37,8 +53,11 @@ describe('desktop package target', () => {
   })
 
   it('rejects unsupported targets and hosts before building', () => {
-    expect(() => resolveDesktopPackageTarget('linux-x64', 'linux', 'x64')).toThrow(/unsupported target/u)
+    expect(() => resolveDesktopPackageTarget('freebsd-x64', 'linux', 'x64')).toThrow(/unsupported target/u)
     expect(() => resolveDesktopPackageTarget('win-x64', 'darwin', 'arm64')).toThrow(/Windows x64/u)
+    expect(() => resolveDesktopPackageTarget('win7-ia32', 'darwin', 'arm64')).toThrow(/Windows x64/u)
+    expect(() => resolveDesktopPackageTarget('kylin-x64', 'darwin', 'arm64')).toThrow(/Linux x64/u)
+    expect(() => resolveDesktopPackageTarget('kylin-arm64', 'linux', 'x64')).toThrow(/Linux arm64/u)
     expect(() => resolveDesktopPackageTarget('mac-arm64', 'darwin', 'x64')).toThrow(/Apple Silicon/u)
     expect(() => resolveDesktopPackageTarget('mac-arm64', 'linux', 'arm64')).toThrow(/macOS/u)
     expect(() => resolveDesktopPackageTarget('mac-x64', 'darwin', 'ppc64')).toThrow(/Rosetta/u)
@@ -91,14 +110,23 @@ describe('desktop package target', () => {
     expect(desktopElectronBuilderArguments(target, true)).toContain('--dir')
   })
 
-  it('accepts unsigned Windows artifacts and rejects other targets or preparation-only use', () => {
+  it('accepts unsigned Windows and Linux artifacts and rejects other targets or preparation-only use', () => {
     expect(parseDesktopPackageInvocation(['win-x64', '--unsigned'], 'win32', 'x64').unsigned).toBe(true)
+    expect(parseDesktopPackageInvocation(['win7-ia32', '--unsigned'], 'win32', 'x64')).toMatchObject({
+      unsigned: true, target: { name: 'win7-ia32', platform: 'win32', arch: 'ia32' },
+    })
+    expect(parseDesktopPackageInvocation(['win7-x64', '--unsigned'], 'win32', 'x64')).toMatchObject({
+      unsigned: true, target: { name: 'win7-x64', platform: 'win32', arch: 'x64' },
+    })
+    expect(parseDesktopPackageInvocation(['kylin-x64', '--unsigned'], 'linux', 'x64')).toMatchObject({
+      unsigned: true, target: { name: 'kylin-x64', platform: 'linux', arch: 'x64' },
+    })
     expect(parseDesktopPackageInvocation(['win-x64'], 'win32', 'x64').unsigned).toBe(false)
     expect(parseDesktopPackageInvocation(['--unsigned', '--dir'], 'win32', 'x64')).toMatchObject({
       unsigned: true, directory: true,
     })
     expect(() => parseDesktopPackageInvocation(['mac-arm64', '--unsigned'], 'darwin', 'arm64'))
-      .toThrow(/requires win-x64/u)
+      .toThrow(/requires Windows or Linux/u)
     expect(() => parseDesktopPackageInvocation(['--unsigned', '--prepare-only'], 'win32', 'x64'))
       .toThrow(/cannot use --prepare-only/u)
   })

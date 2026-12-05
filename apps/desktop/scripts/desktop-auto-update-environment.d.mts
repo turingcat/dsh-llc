@@ -5,7 +5,14 @@ export const DESKTOP_AUTO_UPDATE_ENV: 'DSH_DESKTOP_AUTO_UPDATE_ENV'
 export type DesktopAutoUpdateEnvironment = 'test' | 'production'
 
 /** Directory name of one supported Desktop release target. */
-export type DesktopAutoUpdateTarget = 'mac-arm64' | 'mac-x64' | 'win-x64'
+export type DesktopAutoUpdateTarget =
+  | 'mac-arm64'
+  | 'mac-x64'
+  | 'win-x64'
+  | 'win7-ia32'
+  | 'win7-x64'
+  | 'kylin-x64'
+  | 'kylin-arm64'
 
 /** Public updater URL and object prefixes for one release target. */
 export interface DesktopAutoUpdateConfig {
@@ -42,6 +49,7 @@ export function resolveDesktopAutoUpdateEnvironment(
 export function resolveDesktopAutoUpdateTarget(
   platform: NodeJS.Platform,
   arch: string,
+  targetOverride?: string,
 ): DesktopAutoUpdateTarget
 
 /**
@@ -74,6 +82,7 @@ export function resolveDesktopAutoUpdateConfig(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   arch: string,
+  targetOverride?: string,
 ): DesktopAutoUpdateConfig
 
 /**
@@ -81,6 +90,7 @@ export function resolveDesktopAutoUpdateConfig(
  * @param env - Upload environment.
  * @param platform - Target Node.js platform.
  * @param arch - Target Node.js architecture.
+ * @param targetOverride - Explicit canonical Desktop target identifier.
  * @returns Resolved upload configuration.
  * @throws When the selected deployment lacks a bucket or valid updater configuration.
  */
@@ -88,4 +98,5 @@ export function resolveDesktopUploadConfig(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   arch: string,
+  targetOverride?: string,
 ): DesktopUploadConfig

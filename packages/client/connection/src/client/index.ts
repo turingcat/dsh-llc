@@ -104,6 +104,8 @@ export interface ClientTransportHooks {
   ownsHost?: boolean
   /** HTTP origin of a shell-owned Host when its WebSocket uses a different page origin. */
   streamBaseUrl?: string
+  /** Shell-owned local transport remains reachable when browser network status is offline. */
+  networkIndependent?: boolean
 }
 
 /** Page global carrying {@link ClientTransportHooks}; absent in the served web app. */
@@ -182,7 +184,9 @@ interface BrowserNetworkTarget {
   removeEventListener(type: 'online' | 'offline', listener: () => void): void
 }
 
-function watchBrowserNetwork(controller: ConnectionController): () => void {
+/** Watch physical network availability only for carriers that depend on it. */
+function watchBrowserNetwork(controller: ConnectionController, networkIndependent: boolean): () => void {
+  if (networkIndependent) return () => {}
   const browser = (globalThis as { readonly window?: BrowserNetworkTarget }).window
   const initiallyAvailable = browser?.navigator?.onLine
   if (browser === undefined || initiallyAvailable === undefined) return () => {}
@@ -299,7 +303,12 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
           sinks.onStateChange?.(state)
         },
       }, { ...recovery, ...config })
-      const current = { token, source, controller, stopNetworkWatch: watchBrowserNetwork(controller) }
+      const current = {
+        token,
+        source,
+        controller,
+        stopNetworkWatch: watchBrowserNetwork(controller, transport?.networkIndependent === true),
+      }
       owner = current
       controller.start()
       return {

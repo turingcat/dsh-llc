@@ -213,7 +213,7 @@ production 上传成功后仍会把打包 commit 打成 `desktop-v<版本>` 标�
 
 版本派生不改变固定更新通道，也不改变 `nightly.yml` / `nightly-mac.yml` 文件名。SemVer 排序为 `0.1.6-alpha.1 < 0.1.6-alpha.1.20260916.1 < 0.1.6-alpha.2`，稳定基础版本的测试版低于该稳定版。客户端只接受更高版本：替换 feed 无法让已安装的较高版本更新到较低的纠正版。这类客户端需要手动安装；保持自动降级关闭。[版本决策](../../.agents/notes/implemented/process/2026-09-16-desktop-release-version-derivation.zh.md)解释为什么不能用通道名替换预发布标识。
 
-打包、上传以及手动 macOS 签名检查使用 `apps/desktop/.env.windows` 或 `.env.macos`，由目标平台选择。复制对应的 [Windows 模板](.env.windows.example) 或 [macOS 模板](.env.macos.example)，填写本机配置；Git 忽略这两个本地文件，安装产物也不包含它们。发布字段只从目标文件读取，不回退到系统或 shell 中的同名变量；`PATH`、代理和构建工具环境仍保留。发布版本是命令参数而非发布字段，上传从打包写下的完成记录中读取它。文件使用 UTF-8，支持 BOM；相对证书、SignTool、Apple API Key 和钥匙串路径以 `apps/desktop` 为基准，变量值不做 shell 展开，包含 `#` 或空格的密码需要引号。CI 同样在运行前生成目标文件。
+打包、上传以及手动 macOS 签名检查使用 `apps/desktop/.env.windows`、`.env.macos` 或 `.env.linux`，由目标平台选择。复制对应的 [Windows 模板](.env.windows.example)、[macOS 模板](.env.macos.example) 或 [Linux 模板](.env.linux.example)，填写本机配置；Git 忽略这些本地文件，安装产物也不包含它们。发布字段只从目标文件读取，不回退到系统或 shell 中的同名变量；`PATH`、代理和构建工具环境仍保留。发布版本是命令参数而非发布字段，上传从打包写下的完成记录中读取它。文件使用 UTF-8，支持 BOM；相对证书、SignTool、Apple API Key 和钥匙串路径以 `apps/desktop` 为基准，变量值不做 shell 展开，包含 `#` 或空格的密码需要引号。CI 同样在运行前生成目标文件。
 
 每条打包命令在构建与下载前检查应用 ID、更新地址和该模式需要的签名配置，随后探测本次运行要用的外部工具：归档读取工具，以及 Windows 目标的安装器编译器。macOS 检查身份、Team ID、一套完整公证凭据、`CSC_LINK` 指定的可读本地 p12 文件、显式配置的 `CSC_KEY_PASSWORD`，以及引用的 API Key 和钥匙串文件；Windows 检查公开代码签名证书、SignTool 文件、容器名称和 PIN 格式。仅准备 Windows 资源或显式未签名打包不要求签名凭据。配置检查不验证 PIN 是否正确、Token 是否登录、钥匙串是否解锁或 Apple 是否接受凭据；实际签名与公证负责这些检查。`--build-version auto` 会访问目标 bucket，`--check` 下同样如此。单独运行相同检查：
 
@@ -233,9 +233,13 @@ pnpm run package:desktop
 pnpm run package:desktop:mac:arm64
 pnpm run package:desktop:mac:x64
 pnpm run package:desktop:win:x64
+pnpm run package:desktop:win7:x64
+pnpm run package:desktop:win7:ia32
+pnpm run package:desktop:kylin:x64
+pnpm run package:desktop:kylin:arm64
 ```
 
-macOS arm64 命令要求 Apple Silicon。macOS x64 命令可以在 Intel macOS 或带 Rosetta 的 Apple Silicon 上运行。Windows x64 命令要求 Windows x64。Linux 不是受支持的 Desktop 发布目标。
+macOS arm64 命令要求 Apple Silicon。macOS x64 命令可以在 Intel macOS 或带 Rosetta 的 Apple Silicon 上运行。三条 Windows 命令（`win-x64`、`win7-x64`、`win7-ia32`）均在 Windows x64 上运行；`kylin-x64`（`deb` + `tar.gz`）要求 Linux x64，`kylin-arm64` 要求 Linux arm64（均面向 Debian 11 Bullseye / 银河麒麟 V10 glibc 2.31 基线）。各目标统一采用社区版 `Alex313031/electron-legacy` `v44.11.6`，并通过 `primary-runtime` 中的轻量 PE（`node.exe`）或 POSIX shell（`node`）启动器以 `ELECTRON_RUN_AS_NODE=1` 方式复用 Electron 自带 Node.js，不再下载独立 Node 二进制。面向 Windows 7 的目标额外打包 PythonVista 嵌入式 Python（`win7-x64` 使用 `3.12.16` `amd64`，`win7-ia32` 使用 `3.11.18` `win32`）、PowerShell `7.2.24`、应用本地化 Universal CRT DLL、保留 WinPTY+ConPTY 双引擎的 `node-pty@1.1.0` 覆盖包、原生 Win7 overlay（静态 CRT 版 `rg.exe`、`dshw7`/`dshlo`/`dsho` 导入转接 shim 及 LibreOffice Kit 只读清理补丁），并使用独立的 `win7-x64-v`/`win7-ia32-v` 发布标签。使用 `pnpm run export:desktop:base -- --target <target>`（可搭配 `--core-bundle <archive>`）可导出供 `package-target.ts --base-bundle` 直接消费的各目标自包含预构建底座归档。
 
 每个目标都在 `apps/desktop/.desktop-build/targets/<target>/` 下持有自己的打包输入、已准备运行时、包集合、dsh 依赖树、pnpm 准备状态、未打包应用、更新元数据和最终产物。Electron 归档缓存继续由 `.desktop-build/downloads` 共享，因为每个归档文件名都包含版本、平台和架构，并且在解包前经过验证。目标构建绝不读取其他目标的可变准备状态。
 
@@ -275,7 +279,7 @@ test 与 production 的 `upload:*` 上传在发布前置检查通过后，分别
 
 Windows 操作人员可以在仓库外保存 CLIXML 对象，其中 `SecretId` 和 `SecretKey` 是经 DPAPI 加密的 SecureString 字段。[凭据启动器](scripts/upload-with-credentials.ps1)要求显式提供 `-CredentialFile` 和 `-Environment production` 或 `test`；不指定 `-Upload` 时，只验证解密以及向本地 Node 子进程注入凭据，不发起网络请求。它要求 `PATH` 中有 Node，并使用加密该文件时的 Windows 用户和机器。明文、空字段及纯空白字段都会失败。父进程环境保持不变；子进程先清除无关密钥与 Node 预加载选项，再仅接收所选 COS 凭据对。原始子进程 stderr 不会显示，stdout 中的凭据值会被遮盖。此检查不能证明 COS 授权有效。显式上传还要求 `-Upload -Target <target> -Bucket <bucket>` 及下述常规发布完成前提；真实云端上传仍需发布操作人员验收。在该上传调用中添加 `-Latest`，即可替换固定安装包，而不发布更新清单或发布标签。此启动器支持长期密钥，不支持 STS 凭据。显式上传要求所选部署环境和 bucket 与目标 dotenv 文件及已完成的打包记录一致，才会发起网络写入；即使 dotenv 文件含有其他 COS 密钥，也使用 DPAPI 凭据对。
 
-`DSH_DESKTOP_AUTO_UPDATE_ENV` 同时选择打包写入的 URL 与后续 COS 上传环境，可取 `test` 或 `production`；缺省为 `test`。测试打包通过 `DOWNLOAD_TEST_ORIGIN` 提供 HTTPS origin；生产使用 `https://download.deepseek.com`。上传通过 `DOWNLOAD_TEST_COS_BUCKET` 或 `DOWNLOAD_PROD_COS_BUCKET` 提供所选 bucket。生产清单位于 `dsh-desk/feeds/<target>/`，安装包位于 `dsh-desk/bin/<target>/`。测试发布必须配置 `DOWNLOAD_TEST_RELEASE_ID`：32 位小写十六进制字符，分别插入路径 `dsh-desk/<release-id>/feeds/<target>/` 和 `dsh-desk/<release-id>/bin/<target>/`。YAML 引用、稳定通道别名和 blockmap 都位于该发布目录内。目标为 `mac-arm64`、`mac-x64` 和 `win-x64`。
+`DSH_DESKTOP_AUTO_UPDATE_ENV` 同时选择打包写入的 URL 与后续 COS 上传环境，可取 `test` 或 `production`；缺省为 `test`。测试打包通过 `DOWNLOAD_TEST_ORIGIN` 提供 HTTPS origin；生产使用 `https://download.deepseek.com`。上传通过 `DOWNLOAD_TEST_COS_BUCKET` 或 `DOWNLOAD_PROD_COS_BUCKET` 提供所选 bucket。生产清单位于 `dsh-desk/feeds/<target>/`，安装包位于 `dsh-desk/bin/<target>/`。测试发布必须配置 `DOWNLOAD_TEST_RELEASE_ID`：32 位小写十六进制字符，分别插入路径 `dsh-desk/<release-id>/feeds/<target>/` 和 `dsh-desk/<release-id>/bin/<target>/`。YAML 引用、稳定通道别名和 blockmap 都位于该发布目录内。目标包括 `mac-arm64`、`mac-x64`、`win-x64`、`win7-x64`、`win7-ia32`、`kylin-x64` 和 `kylin-arm64`。
 
 更新目标与上传凭据都与所选环境对应：
 
@@ -301,7 +305,7 @@ pnpm run upload:mac:arm64
 
 内测打包在目标 `.env` 中显式设置 `DSH_DESKTOP_AUTO_UPDATE_ENV=test` 和 `DOWNLOAD_TEST_ORIGIN=https://download-test.deepseek.com`；上传使用 `DOWNLOAD_TEST_COS_BUCKET=bj-toc-download-test-1320056602` 及独立测试凭据。test 和 production 都使用固定 Nightly 通道，部署选择不提供通道切换。
 
-前期内测包使用 `test` 部署。只有正式发布才显式选择 `production`；更换上传凭据不会改变已有安装包的更新目标。打包不需要 COS 凭据，会禁用 electron-builder 发布、移除子进程的 COS 凭据，并且仅在签名与公证成功后记录完成状态。上传在读取凭据前验证该记录、部署、目标、共同版本号、文件名、大小与 SHA-512。安装包和 blockmap 先于 YAML 上传；历史对象继续保留。每个版本发布 `nightly.yml` 或 `nightly-mac.yml`；稳定版本还发布指向相同产物的 `latest.yml` 或 `latest-mac.yml`。发布的 YAML 使用安装包绝对 URL。上传器不设置 Cache-Control，包括 COS SDK 否则会添加的空头部：缓存策略由部署基础设施负责，清单不缓存，安装包缓存单独配置。同一目标应串行发布，并在发布验收前验证公网产物与清单内容。
+前期内测包使用 `test` 部署。只有正式发布才显式选择 `production`；更换上传凭据不会改变已有安装包的更新目标。打包不需要 COS 凭据，会禁用 electron-builder 发布、移除子进程的 COS 凭据，并且仅在签名与公证成功后记录完成状态。上传在读取凭据前验证该记录、部署、目标、共同版本号、文件名、大小与 SHA-512。安装包和 blockmap 先于 YAML 上传；历史对象继续保留。每个版本发布 `nightly.yml`、`nightly-mac.yml` 或 `nightly-linux.yml`；稳定版本还发布指向相同产物的 `latest.yml`、`latest-mac.yml` 或 `latest-linux.yml`。发布的 YAML 使用安装包绝对 URL。上传器不设置 Cache-Control，包括 COS SDK 否则会添加的空头部：缓存策略由部署基础设施负责，清单不缓存，安装包缓存单独配置。同一目标应串行发布，并在发布验收前验证公网产物与清单内容。
 
 macOS 配置使用必填发布环境，不会接受钥匙串中最先发现的证书。空值、格式错误的 Team ID、包含 electron-builder 不支持的 `Developer ID Application:` 前缀的签名身份，以及不完整的公证凭据都会被拒绝。macOS 打包要求已配置的身份及其私钥可用。运行时准备会把该身份、安全时间戳与 hardened runtime 应用到每个内嵌 Mach-O 文件；应用签名完成后，深度严格检查会拒绝其他叶证书 Authority 或 Team ID，验证通过才生成发布产物。macOS 固定目标安装包命令为已签名应用创建独立副本，并发执行两条产物流。一路先公证 App 并钉票，再生成 ZIP 及其更新元数据。另一路把已签名 App 副本封装进签名 DMG，再公证 DMG、钉票并验证；其中的 App 不单独附加票据。只有两路均成功结束，产物才会移入最终目录并写入发布完成记录。仅生成目录的命令同样需要公证凭据，并等待 Apple 公证和 App 钉票完成。[并行公证决策](../../.agents/notes/implemented/process/2026-09-09-parallel-macos-notarization.zh.md)负责副本隔离与容器票据语义。`CSC_LINK` 必须指向包含 Developer ID Application 证书及私钥的本地 p12，不支持 URL 或 Base64 输入。`CSC_KEY_PASSWORD` 是其导出密码，不是 Apple 账号或登录密码；未加密的 p12 可显式填写空值。构建前，打包流程自动创建并解锁私有临时钥匙串、导入 p12、授权签名并签署小型探针。运行时与 App 签名显式使用该钥匙串，无需预先配置或手动解锁登录钥匙串。子进程只接收钥匙串路径，不接收 p12 密码。成功或普通失败后删除临时钥匙串；强制终止后由 CI 清理临时凭据。CI 从密钥存储生成证书文件和 `.env.macos`，限制文件访问权限，并在作业结束后删除二者。环境中的 `CSC_NAME` 与证书发现顺序都不能选择发布所有者。公证凭据也可以使用 electron-builder 支持的完整 Apple ID 或钥匙串 profile 方式。手动执行 `pnpm --dir apps/desktop run verify:mac-signature -- <path-to-app>` 重复应用检查时，也必须提供两个 macOS 身份变量。
 
@@ -428,9 +432,9 @@ Windows 下载完成后的更新确认说明应用会在安装期间关闭、完
 
 ### 网关更新通道
 
-配置网关源后，常规更新改由 new-api 站点提供，不再使用打包内嵌的 Nightly 源：站点通过 `GET /api/status` 发布 `desktop_download_url_windows`，发布版本取自安装包文件名——该文件名必须遵循构建器的 `HeyBuddy-${version}-${os}-${arch}.${ext}` 产物命名，而非下载页列出的 `HeyBuddy-windows-x64-<version>.exe` 文件名——协调器仅在该版本高于已安装版本时提供该发布；文件名不含版本或版本不是合法 SemVer 时检查失败而不发布更新，仅链接变化绝不降级，也不向已安装该版本的用户重复推送。轮询复用常规调度、状态指示器、弹窗、任务中断确认与日志；安装包以节流的百分比进度流式写入 `<userData>/gateway-updates`，状态请求与相邻下载数据块之间共享 15000 毫秒截止时间，按声明的字节长度校验，写入独占 `.part` 文件并在完成后改名。下载完成后仍弹出同一壳内重启确认；批准后以分离进程启动已下载的 Windows 安装器并退出壳，由安装器停止旧应用并替换目录。仅 `win32` 使用该通道。
+配置网关源后，常规更新改由 new-api 站点提供，不再使用打包内嵌的 Nightly 源：站点通过 `GET /api/status` 按目标发布下载字段（`win-x64` 读取 `desktop_download_url_windows`，`win7-x64` 读取 `desktop_download_url_win7_x64`，`win7-ia32` 读取 `desktop_download_url_win7_ia32`，按 `dshDesktopTarget` 选择且不跨通道回退），发布版本取自安装包文件名——该文件名必须遵循构建器的 `HeyBuddy-${version}-${os}-${arch}.${ext}` 产物命名，而非下载页列出的 `HeyBuddy-windows-x64-<version>.exe` 文件名——协调器仅在该版本高于已安装版本时提供该发布；文件名不含版本或版本不是合法 SemVer 时检查失败而不发布更新，仅链接变化绝不降级，也不向已安装该版本的用户重复推送。轮询复用常规调度、状态指示器、弹窗、任务中断确认与日志；安装包以节流的百分比进度流式写入 `<userData>/gateway-updates`，状态请求与相邻下载数据块之间共享 15000 毫秒截止时间，按声明的字节长度校验，写入独占 `.part` 文件并在完成后改名。下载完成后仍弹出同一壳内重启确认；批准后以分离进程启动已下载的 Windows 安装器并退出壳，由安装器停止旧应用并替换目录。仅 `win32` 使用该通道。
 
-打包时从目标 dotenv 文件读取 `DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN`，以 `dshGatewayUpdateOrigin` 写入应用清单；取值必须是单个不带凭据、路径、查询或片段的 HTTPS 源，否则打包拒绝。未打包的开发运行读取同名变量，并额外允许回环 HTTP。未配置时保持 electron-updater 更新源不变。
+打包时从目标 dotenv 文件读取 `DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN` 并以 `dshGatewayUpdateOrigin` 写入应用清单，同时在 Win7 构建中写入 `dshDesktopTarget`；取值必须是单个不带凭据、路径、查询或片段的 HTTPS 或回环 HTTP 源，否则打包拒绝。未配置时保持 electron-updater 更新源不变。
 
 ### 强制更新策略
 

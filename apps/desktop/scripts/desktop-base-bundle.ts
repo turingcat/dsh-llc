@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -18,6 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import type { DesktopAutoUpdateTarget } from './desktop-auto-update-environment.mjs'
 
 /** Environment variable selecting a verified prebuilt base bundle archive or directory. */
 export const DESKTOP_BASE_BUNDLE_ENV = 'DSH_DESKTOP_BASE_BUNDLE'
@@ -28,7 +30,27 @@ export const DESKTOP_BASE_BUNDLE_MANIFEST = 'base-bundle.json'
 /** Current schema version for Desktop base bundle manifests. */
 export const DESKTOP_BASE_BUNDLE_SCHEMA_VERSION = 1 as const
 
-const ALLOWED_BUNDLE_PREFIXES = ['packed/dsh/', 'packed/vendor/', 'packed/landlock/', 'desktop-lib/'] as const
+const ALLOWED_BUNDLE_PREFIXES = [
+  'packed/dsh/',
+  'packed/vendor/',
+  'packed/landlock/',
+  'packed/overrides/',
+  'desktop-lib/',
+  'electron/',
+  'runtime/',
+  'win7-overlay/',
+] as const
+const BUNDLE_TARGETS: readonly DesktopAutoUpdateTarget[] = [
+  'mac-arm64',
+  'mac-x64',
+  'win-x64',
+  'win7-ia32',
+  'win7-x64',
+  'kylin-x64',
+  'kylin-arm64',
+]
+const BUNDLE_PLATFORMS = ['darwin', 'win32', 'linux'] as const
+const BUNDLE_ARCHS = ['arm64', 'x64', 'ia32'] as const
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/u
 
@@ -40,6 +62,8 @@ export interface DesktopBaseBundleFileRecord {
   readonly bytes: number
   /** Lowercase hexadecimal SHA-256 digest of the file bytes. */
   readonly sha256: string
+  /** POSIX executable permission bit recorded when true on POSIX build hosts. */
+  readonly executable?: boolean
 }
 
 /** Integrity-checked descriptor serialized as `base-bundle.json`. */
@@ -48,6 +72,16 @@ export interface DesktopBaseBundleManifest {
   readonly schemaVersion: 1
   /** Release version shared by `@deepseek-ai/dsh`, `@deepseek-ai/dsh-desktop-host`, and Electron. */
   readonly version: string
+  /** Optional canonical target identifier when this archive includes target-specific prebuilts. */
+  readonly target?: DesktopAutoUpdateTarget
+  /** Optional operating system paired with a target-specific prebuilt bundle. */
+  readonly platform?: 'darwin' | 'win32' | 'linux'
+  /** Optional CPU architecture paired with a target-specific prebuilt bundle. */
+  readonly arch?: 'arm64' | 'x64' | 'ia32'
+  /** Optional Electron runtime version embedded in a target-specific prebuilt bundle. */
+  readonly electronVersion?: string
+  /** Optional Node.js version embedded in the target Electron runtime. */
+  readonly nodeVersion?: string
   /** Optional Git commit hash recorded when exporting the base bundle. */
   readonly commit?: string
   /** Optional dirty-tree flag recorded when exporting the base bundle. */
@@ -62,10 +96,18 @@ export interface DesktopBaseBundleSources {
   readonly packedDsh: string
   /** Packed `@deepseek-ai/cordis` vendor tarballs (`packed/vendor/`). */
   readonly packedVendor: string
-  /** Packed `@deepseek-ai/node-addon-system` entry tarball (`packed/landlock/`). */
+  /** Packed `@deepseek-ai/node-addon-system` entry and optional native tarballs (`packed/landlock/`). */
   readonly packedLandlock: string
   /** Built Desktop shell outputs under `apps/desktop/lib/` (`desktop-lib/`). */
   readonly desktopLib: string
+  /** Optional directory of target-specific third-party override tarballs (`packed/overrides/`). */
+  readonly packedOverrides?: string
+  /** Optional target Electron `.zip` archive (`electron/electron.zip`). */
+  readonly electronArchive?: string
+  /** Optional target runtime directory (`runtime/`). */
+  readonly runtime?: string
+  /** Optional prepared Windows 7 native runtime overlay (`win7-overlay/`). */
+  readonly win7Overlay?: string
 }
 
 /** Local packaging directories populated when restoring a prebuilt base bundle. */
@@ -78,6 +120,41 @@ export interface DesktopBaseBundleDestinations {
   readonly packedLandlock: string
   /** Destination for `desktop-lib/` (`apps/desktop/lib`). */
   readonly desktopLib: string
+  /** Optional destination for `packed/overrides/` (cleared even when absent in core bundles). */
+  readonly packedOverrides?: string
+  /** Optional destination file path for `electron/electron.zip`. */
+  readonly electronArchive?: string
+  /** Optional destination directory for `runtime/`. */
+  readonly runtime?: string
+  /** Optional destination directory for `win7-overlay/`. */
+  readonly win7Overlay?: string
+}
+
+function parseOptionalBundleTarget(value: unknown): DesktopAutoUpdateTarget | undefined {
+  if (value === undefined) return undefined
+  const matched = BUNDLE_TARGETS.find(item => item === value)
+  if (matched === undefined) {
+    throw new Error(`desktop base bundle: invalid manifest target ${JSON.stringify(value)}`)
+  }
+  return matched
+}
+
+function parseOptionalBundlePlatform(value: unknown): 'darwin' | 'win32' | 'linux' | undefined {
+  if (value === undefined) return undefined
+  const matched = BUNDLE_PLATFORMS.find(item => item === value)
+  if (matched === undefined) {
+    throw new Error(`desktop base bundle: invalid manifest platform ${JSON.stringify(value)}`)
+  }
+  return matched
+}
+
+function parseOptionalBundleArch(value: unknown): 'arm64' | 'x64' | 'ia32' | undefined {
+  if (value === undefined) return undefined
+  const matched = BUNDLE_ARCHS.find(item => item === value)
+  if (matched === undefined) {
+    throw new Error(`desktop base bundle: invalid manifest arch ${JSON.stringify(value)}`)
+  }
+  return matched
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -136,7 +213,13 @@ function collectFiles(root: string, prefix: string, files: DesktopBaseBundleFile
       if (prefix === '' && entry.name === DESKTOP_BASE_BUNDLE_MANIFEST) continue
       const normalized = assertSafeRelativeBundlePath(relativePath)
       const digest = sha256File(fullPath)
-      files.push({ path: normalized, bytes: digest.bytes, sha256: digest.sha256 })
+      const executable = process.platform !== 'win32' && (stats.mode & 0o111) !== 0
+      files.push({
+        path: normalized,
+        bytes: digest.bytes,
+        sha256: digest.sha256,
+        ...(executable ? { executable: true } : {}),
+      })
     } else {
       throw new Error(`desktop base bundle: unsupported filesystem entry (${relativePath})`)
     }
@@ -169,7 +252,13 @@ function extractArchiveToTempDir(archivePath: string, tempRoot: string): string 
   return extracted
 }
 
-function copyRequiredDirectory(source: string, destination: string, label: string, excludeTsBuildInfo = false): void {
+function copyRequiredDirectory(
+  source: string,
+  destination: string,
+  label: string,
+  excludeTsBuildInfo = false,
+  dereference = false,
+): void {
   if (!existsSync(source) || !statSync(source).isDirectory()) {
     throw new Error(`desktop base bundle: missing ${label} directory at ${source}`)
   }
@@ -177,6 +266,7 @@ function copyRequiredDirectory(source: string, destination: string, label: strin
   mkdirSync(dirname(destination), { recursive: true })
   cpSync(source, destination, {
     recursive: true,
+    dereference,
     filter: entry => !(excludeTsBuildInfo && basename(entry).endsWith('.tsbuildinfo')),
   })
 }
@@ -185,11 +275,13 @@ function copyRequiredDirectory(source: string, destination: string, label: strin
  * Parse and validate a parsed `base-bundle.json` object against schema and required payload invariants.
  * @param value - Parsed JSON object from `base-bundle.json`.
  * @param expectedVersion - Optional expected Desktop/DSH version string.
+ * @param expectedTarget - Optional expected canonical Desktop target identifier.
  * @returns Validated base bundle manifest.
  */
 export function parseDesktopBaseBundleManifest(
   value: unknown,
   expectedVersion?: string,
+  expectedTarget?: string,
 ): DesktopBaseBundleManifest {
   if (!isPlainRecord(value) || value.schemaVersion !== DESKTOP_BASE_BUNDLE_SCHEMA_VERSION) {
     throw new Error('desktop base bundle: invalid manifest schemaVersion')
@@ -199,6 +291,18 @@ export function parseDesktopBaseBundleManifest(
   }
   if (expectedVersion !== undefined && value.version !== expectedVersion) {
     throw new Error(`desktop base bundle: bundle version ${value.version} does not match expected ${expectedVersion}`)
+  }
+  const target = parseOptionalBundleTarget(value.target)
+  const platform = parseOptionalBundlePlatform(value.platform)
+  const arch = parseOptionalBundleArch(value.arch)
+  if (expectedTarget !== undefined && target !== undefined && target !== expectedTarget) {
+    throw new Error(`desktop base bundle: bundle target ${target} does not match expected ${expectedTarget}`)
+  }
+  if (value.electronVersion !== undefined && (typeof value.electronVersion !== 'string' || value.electronVersion.trim() === '')) {
+    throw new Error('desktop base bundle: manifest electronVersion must be a non-empty string when present')
+  }
+  if (value.nodeVersion !== undefined && (typeof value.nodeVersion !== 'string' || value.nodeVersion.trim() === '')) {
+    throw new Error('desktop base bundle: manifest nodeVersion must be a non-empty string when present')
   }
   if (value.commit !== undefined && (typeof value.commit !== 'string' || value.commit.trim() === '')) {
     throw new Error('desktop base bundle: manifest commit must be a non-empty string when present')
@@ -222,6 +326,7 @@ export function parseDesktopBaseBundleManifest(
       || entry.bytes < 0
       || typeof entry.sha256 !== 'string'
       || !SHA256_PATTERN.test(entry.sha256)
+      || (entry.executable !== undefined && typeof entry.executable !== 'boolean')
     ) {
       throw new Error('desktop base bundle: invalid file record in manifest')
     }
@@ -238,6 +343,7 @@ export function parseDesktopBaseBundleManifest(
       path: normalized,
       bytes: entry.bytes,
       sha256: entry.sha256,
+      ...(entry.executable === true ? { executable: true } : {}),
     })
   }
 
@@ -255,6 +361,11 @@ export function parseDesktopBaseBundleManifest(
   return {
     schemaVersion: DESKTOP_BASE_BUNDLE_SCHEMA_VERSION,
     version: value.version,
+    ...(target === undefined ? {} : { target }),
+    ...(platform === undefined ? {} : { platform }),
+    ...(arch === undefined ? {} : { arch }),
+    ...(typeof value.electronVersion === 'string' ? { electronVersion: value.electronVersion } : {}),
+    ...(typeof value.nodeVersion === 'string' ? { nodeVersion: value.nodeVersion } : {}),
     ...(typeof value.commit === 'string' ? { commit: value.commit } : {}),
     ...(typeof value.dirty === 'boolean' ? { dirty: value.dirty } : {}),
     files,
@@ -263,15 +374,24 @@ export function parseDesktopBaseBundleManifest(
 
 /**
  * Assemble a prebuilt Desktop base bundle directory and write its SHA-256 manifest.
- * @param sources - Directories containing prebuilt tarballs and `apps/desktop/lib`.
+ * @param sources - Directories containing prebuilt tarballs, `apps/desktop/lib`, and optional target prebuilts.
  * @param outputDir - Target directory populated with the base bundle payload and `base-bundle.json`.
- * @param metadata - Release version and optional Git commit metadata.
+ * @param metadata - Release version and optional target or Git commit metadata.
  * @returns Written and validated manifest.
  */
 export function createDesktopBaseBundleDirectory(
   sources: DesktopBaseBundleSources,
   outputDir: string,
-  metadata: { readonly version: string; readonly commit?: string; readonly dirty?: boolean },
+  metadata: {
+    readonly version: string
+    readonly commit?: string
+    readonly dirty?: boolean
+    readonly target?: DesktopAutoUpdateTarget
+    readonly platform?: 'darwin' | 'win32' | 'linux'
+    readonly arch?: 'arm64' | 'x64' | 'ia32'
+    readonly electronVersion?: string
+    readonly nodeVersion?: string
+  },
 ): DesktopBaseBundleManifest {
   const targetDir = resolve(outputDir)
   rmSync(targetDir, { recursive: true, force: true })
@@ -281,6 +401,35 @@ export function createDesktopBaseBundleDirectory(
   copyRequiredDirectory(sources.packedVendor, join(targetDir, 'packed', 'vendor'), 'packed vendor')
   copyRequiredDirectory(sources.packedLandlock, join(targetDir, 'packed', 'landlock'), 'packed landlock')
   copyRequiredDirectory(sources.desktopLib, join(targetDir, 'desktop-lib'), 'desktop lib', true)
+  if (
+    sources.packedOverrides !== undefined
+    && existsSync(sources.packedOverrides)
+    && statSync(sources.packedOverrides).isDirectory()
+    && readdirSync(sources.packedOverrides).length > 0
+  ) {
+    copyRequiredDirectory(sources.packedOverrides, join(targetDir, 'packed', 'overrides'), 'packed overrides')
+  }
+  if (sources.electronArchive !== undefined) {
+    if (!existsSync(sources.electronArchive) || !statSync(sources.electronArchive).isFile()) {
+      throw new Error(`desktop base bundle: missing Electron archive at ${sources.electronArchive}`)
+    }
+    mkdirSync(join(targetDir, 'electron'), { recursive: true })
+    copyFileSync(sources.electronArchive, join(targetDir, 'electron', 'electron.zip'))
+  }
+  if (sources.runtime !== undefined) {
+    const runtimeDest = join(targetDir, 'runtime')
+    copyRequiredDirectory(sources.runtime, runtimeDest, 'runtime', false, true)
+    if (existsSync(join(runtimeDest, 'primary-runtime', 'dependencies', 'node', 'bin', 'electron-executable.path'))) {
+      throw new Error('desktop base bundle: runtime must not contain host-specific electron-executable.path pointer')
+    }
+  }
+  if (sources.win7Overlay !== undefined) {
+    const overlayManifest = join(sources.win7Overlay, 'manifest.json')
+    if (!existsSync(overlayManifest) || !statSync(overlayManifest).isFile()) {
+      throw new Error(`desktop base bundle: missing win7-overlay manifest at ${overlayManifest}`)
+    }
+    copyRequiredDirectory(sources.win7Overlay, join(targetDir, 'win7-overlay'), 'win7 overlay', false, true)
+  }
 
   const files: DesktopBaseBundleFileRecord[] = []
   collectFiles(targetDir, '', files)
@@ -289,10 +438,15 @@ export function createDesktopBaseBundleDirectory(
   const manifest = parseDesktopBaseBundleManifest({
     schemaVersion: DESKTOP_BASE_BUNDLE_SCHEMA_VERSION,
     version: metadata.version,
+    ...(metadata.target === undefined ? {} : { target: metadata.target }),
+    ...(metadata.platform === undefined ? {} : { platform: metadata.platform }),
+    ...(metadata.arch === undefined ? {} : { arch: metadata.arch }),
+    ...(metadata.electronVersion === undefined ? {} : { electronVersion: metadata.electronVersion }),
+    ...(metadata.nodeVersion === undefined ? {} : { nodeVersion: metadata.nodeVersion }),
     ...(metadata.commit === undefined ? {} : { commit: metadata.commit }),
     ...(metadata.dirty === undefined ? {} : { dirty: metadata.dirty }),
     files,
-  }, metadata.version)
+  }, metadata.version, metadata.target)
 
   writeFileSync(join(targetDir, DESKTOP_BASE_BUNDLE_MANIFEST), `${JSON.stringify(manifest, undefined, 2)}\n`, { mode: 0o600 })
   return manifest
@@ -335,11 +489,13 @@ export function packDesktopBaseBundleArchive(
  * Verify a base bundle directory against `base-bundle.json`, checking every file's size, digest, and completeness.
  * @param bundleDir - Candidate base bundle directory.
  * @param expectedVersion - Optional expected version matching `manifest.version`.
+ * @param expectedTarget - Optional expected target matching `manifest.target` when present.
  * @returns Verified base bundle manifest.
  */
 export function verifyDesktopBaseBundleDirectory(
   bundleDir: string,
   expectedVersion?: string,
+  expectedTarget?: string,
 ): DesktopBaseBundleManifest {
   const resolvedDir = resolve(bundleDir)
   if (!existsSync(resolvedDir) || !statSync(resolvedDir).isDirectory()) {
@@ -356,7 +512,7 @@ export function verifyDesktopBaseBundleDirectory(
   } catch (error) {
     throw new Error(`desktop base bundle: failed to parse ${manifestPath}: ${String(error)}`)
   }
-  const manifest = parseDesktopBaseBundleManifest(parsed, expectedVersion)
+  const manifest = parseDesktopBaseBundleManifest(parsed, expectedVersion, expectedTarget)
 
   const actualFiles: DesktopBaseBundleFileRecord[] = []
   collectFiles(resolvedDir, '', actualFiles)
@@ -376,7 +532,15 @@ export function verifyDesktopBaseBundleDirectory(
     if (expected.path !== actual.path) {
       throw new Error(`desktop base bundle: expected file ${expected.path}, found ${actual.path}`)
     }
-    if (expected.bytes !== actual.bytes || expected.sha256 !== actual.sha256) {
+    if (
+      expected.bytes !== actual.bytes
+      || expected.sha256 !== actual.sha256
+      || (
+        process.platform !== 'win32'
+        && manifest.platform !== 'win32'
+        && (expected.executable ?? false) !== (actual.executable ?? false)
+      )
+    ) {
       throw new Error(`desktop base bundle: integrity check failed for ${expected.path}`)
     }
   }
@@ -387,11 +551,13 @@ export function verifyDesktopBaseBundleDirectory(
  * Verify a base bundle provided either as a directory or as a `.tar.gz`/`.tgz` archive.
  * @param bundlePath - Path to the base bundle directory or `.tar.gz`/`.tgz` archive.
  * @param expectedVersion - Optional expected release version.
+ * @param expectedTarget - Optional expected canonical Desktop target identifier.
  * @returns Verified base bundle manifest.
  */
 export function verifyDesktopBaseBundle(
   bundlePath: string,
   expectedVersion?: string,
+  expectedTarget?: string,
 ): DesktopBaseBundleManifest {
   const resolvedPath = resolve(bundlePath)
   if (!existsSync(resolvedPath)) {
@@ -399,7 +565,7 @@ export function verifyDesktopBaseBundle(
   }
   const stats = statSync(resolvedPath)
   if (stats.isDirectory()) {
-    return verifyDesktopBaseBundleDirectory(resolvedPath, expectedVersion)
+    return verifyDesktopBaseBundleDirectory(resolvedPath, expectedVersion, expectedTarget)
   }
   if (!stats.isFile() || !assertArchivePath(resolvedPath)) {
     throw new Error(`desktop base bundle: expected a directory or .tar.gz/.tgz archive at ${resolvedPath}`)
@@ -407,23 +573,25 @@ export function verifyDesktopBaseBundle(
   const tempRoot = mkdtempSync(join(tmpdir(), 'dsh-base-verify-'))
   try {
     const extracted = extractArchiveToTempDir(resolvedPath, tempRoot)
-    return verifyDesktopBaseBundleDirectory(extracted, expectedVersion)
+    return verifyDesktopBaseBundleDirectory(extracted, expectedVersion, expectedTarget)
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
   }
 }
 
 /**
- * Verify and restore a prebuilt base bundle into packaging target directories (`packed/*` and `apps/desktop/lib`).
+ * Verify and restore a prebuilt base bundle into packaging target directories (`packed/*`, `apps/desktop/lib`, and target prebuilts).
  * @param bundlePath - Path to the verified base bundle directory or `.tar.gz`/`.tgz` archive.
- * @param destinations - Target directories receiving the packed tarballs and Desktop `lib/` outputs.
+ * @param destinations - Target directories receiving the packed tarballs, Desktop `lib/`, and optional runtime/Electron artifacts.
  * @param expectedVersion - Optional expected release version enforced during verification.
+ * @param expectedTarget - Optional expected canonical Desktop target identifier enforced when present.
  * @returns Verified manifest restored into `destinations`.
  */
 export function restoreDesktopBaseBundle(
   bundlePath: string,
   destinations: DesktopBaseBundleDestinations,
   expectedVersion?: string,
+  expectedTarget?: string,
 ): DesktopBaseBundleManifest {
   const resolvedPath = resolve(bundlePath)
   if (!existsSync(resolvedPath)) {
@@ -431,7 +599,7 @@ export function restoreDesktopBaseBundle(
   }
 
   const restoreFromDirectory = (bundleDir: string): DesktopBaseBundleManifest => {
-    const manifest = verifyDesktopBaseBundleDirectory(bundleDir, expectedVersion)
+    const manifest = verifyDesktopBaseBundleDirectory(bundleDir, expectedVersion, expectedTarget)
     for (const [sourceRelative, destination, label] of [
       ['packed/dsh', destinations.packedDsh, 'packed dsh'],
       ['packed/vendor', destinations.packedVendor, 'packed vendor'],
@@ -446,13 +614,49 @@ export function restoreDesktopBaseBundle(
         throw new Error(`desktop base bundle: failed to restore ${label} to ${destination}`)
       }
     }
+    if (destinations.packedOverrides !== undefined) {
+      rmSync(destinations.packedOverrides, { recursive: true, force: true })
+      mkdirSync(destinations.packedOverrides, { recursive: true })
+      const overridesSource = join(bundleDir, 'packed', 'overrides')
+      if (existsSync(overridesSource)) {
+        cpSync(overridesSource, destinations.packedOverrides, { recursive: true })
+      }
+    }
+    if (destinations.electronArchive !== undefined) {
+      const electronSource = join(bundleDir, 'electron', 'electron.zip')
+      if (existsSync(electronSource)) {
+        mkdirSync(dirname(destinations.electronArchive), { recursive: true })
+        copyFileSync(electronSource, destinations.electronArchive)
+      }
+    }
+    if (destinations.runtime !== undefined) {
+      const runtimeSource = join(bundleDir, 'runtime')
+      if (existsSync(runtimeSource)) {
+        rmSync(destinations.runtime, { recursive: true, force: true })
+        mkdirSync(dirname(destinations.runtime), { recursive: true })
+        cpSync(runtimeSource, destinations.runtime, { recursive: true, dereference: true })
+      }
+    }
+    if (destinations.win7Overlay !== undefined) {
+      rmSync(destinations.win7Overlay, { recursive: true, force: true })
+      const overlaySource = join(bundleDir, 'win7-overlay')
+      if (existsSync(overlaySource)) {
+        mkdirSync(dirname(destinations.win7Overlay), { recursive: true })
+        cpSync(overlaySource, destinations.win7Overlay, { recursive: true, dereference: true })
+      }
+    }
     for (const file of manifest.files) {
       if (file.path.startsWith('desktop-lib/')) {
-        const relative = file.path.slice('desktop-lib/'.length)
-        const restoredFile = join(destinations.desktopLib, relative)
+        const rel = file.path.slice('desktop-lib/'.length)
+        const restoredFile = join(destinations.desktopLib, ...rel.split('/'))
         if (!existsSync(restoredFile) || !lstatSync(restoredFile).isFile()) {
           throw new Error(`desktop base bundle: missing restored file ${restoredFile}`)
         }
+        if (process.platform !== 'win32' && file.executable === true) chmodSync(restoredFile, 0o755)
+      } else if (destinations.runtime !== undefined && file.path.startsWith('runtime/') && process.platform !== 'win32' && file.executable === true) {
+        const rel = file.path.slice('runtime/'.length)
+        const restoredFile = join(destinations.runtime, ...rel.split('/'))
+        if (existsSync(restoredFile) && lstatSync(restoredFile).isFile()) chmodSync(restoredFile, 0o755)
       }
     }
     return manifest
@@ -470,7 +674,7 @@ export function restoreDesktopBaseBundle(
   try {
     const extracted = extractArchiveToTempDir(resolvedPath, tempRoot)
     // Verify checksum integrity inside the extracted archive before mutating any destination directory.
-    verifyDesktopBaseBundleDirectory(extracted, expectedVersion)
+    verifyDesktopBaseBundleDirectory(extracted, expectedVersion, expectedTarget)
     const manifest = restoreFromDirectory(extracted)
     for (const directory of [destinations.packedDsh, destinations.packedVendor, destinations.packedLandlock]) {
       for (const entry of readdirSync(directory, { withFileTypes: true })) {

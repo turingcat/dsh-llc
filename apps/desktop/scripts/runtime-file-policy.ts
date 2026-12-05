@@ -40,5 +40,6 @@ export function desktopRuntimeFileExclusion(
     if (file.endsWith('.pdb')) return 'node-pty debug symbols'
   }
   if (name === '@koromix/koffi-win32-x64' && entry === 'win32_x64/koffi.lib') return 'Koffi import library'
+  if (name === '@koromix/koffi-win32-ia32' && entry === 'win32_ia32/koffi.lib') return 'Koffi import library'
   return undefined
 }

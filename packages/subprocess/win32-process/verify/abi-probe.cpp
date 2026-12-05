@@ -31,6 +31,7 @@ int wmain()
   P(FORMAT_MESSAGE_FROM_SYSTEM);
   P(FORMAT_MESSAGE_IGNORE_INSERTS);
   P(ERROR_INSUFFICIENT_BUFFER);
+  P(ERROR_ACCESS_DENIED);
   P(ERROR_BROKEN_PIPE);
   P(ERROR_NO_DATA);
   P(sizeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION));
@@ -40,12 +41,23 @@ int wmain()
   P(offsetof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION, BasicLimitInformation) + offsetof(JOBOBJECT_BASIC_LIMIT_INFORMATION, LimitFlags));
   P((int)JobObjectExtendedLimitInformation);
   P(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+  P(JOB_OBJECT_LIMIT_BREAKAWAY_OK);
 
-  static_assert(sizeof(STARTUPINFOW) == 104, "STARTUPINFOW size");
-  static_assert(sizeof(PROCESS_INFORMATION) == 24, "PROCESS_INFORMATION size");
-  static_assert(sizeof(HANDLE) == 8, "HANDLE size");
+#ifdef _WIN64
+  static_assert(sizeof(STARTUPINFOW) == 104, "STARTUPINFOW x64 size");
+  static_assert(sizeof(PROCESS_INFORMATION) == 24, "PROCESS_INFORMATION x64 size");
+  static_assert(sizeof(HANDLE) == 8, "HANDLE x64 size");
+  static_assert(sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) == 144, "job extended limit x64 size");
+#else
+  static_assert(sizeof(STARTUPINFOW) == 68, "STARTUPINFOW x86 size");
+  static_assert(sizeof(PROCESS_INFORMATION) == 16, "PROCESS_INFORMATION x86 size");
+  static_assert(sizeof(HANDLE) == 4, "HANDLE x86 size");
+  static_assert(sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) == 112, "job extended limit x86 size");
+#endif
   static_assert(CREATE_SUSPENDED == 0x4, "suspended process flag");
   static_assert(CREATE_UNICODE_ENVIRONMENT == 0x400, "Unicode environment flag");
+  static_assert(CREATE_BREAKAWAY_FROM_JOB == 0x01000000, "creator Job breakaway flag");
+  static_assert(ERROR_ACCESS_DENIED == 5, "access denied code");
   static_assert(STARTF_USESTDHANDLES == 0x100, "std handles flag");
   static_assert(STARTF_USESHOWWINDOW == 0x1, "initial window visibility flag");
   static_assert(SW_HIDE == 0, "hidden window value");
@@ -54,9 +66,9 @@ int wmain()
   static_assert(sizeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION) == 48, "job accounting size");
   static_assert(offsetof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, ActiveProcesses) == 40, "active process offset");
   static_assert(JobObjectBasicAccountingInformation == 1, "basic accounting class");
-  static_assert(sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) == 144, "job extended limit size");
   static_assert(offsetof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION, BasicLimitInformation) + offsetof(JOBOBJECT_BASIC_LIMIT_INFORMATION, LimitFlags) == 16, "job LimitFlags offset");
   static_assert(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0x2000, "kill on job close flag");
+  static_assert(JOB_OBJECT_LIMIT_BREAKAWAY_OK == 0x800, "descendant Job breakaway permission");
   static_assert(JobObjectExtendedLimitInformation == 9, "extended limit class");
   printf("\nstatic_asserts passed\n");
   return 0;
