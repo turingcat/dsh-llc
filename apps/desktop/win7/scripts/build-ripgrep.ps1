@@ -33,37 +33,20 @@ if ($head -ne $lock.ripgrep.revision) {
     throw "ripgrep checkout mismatch: expected $($lock.ripgrep.revision), got $head"
 }
 
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-if (-not (Test-Path -LiteralPath $vswhere)) {
-    throw 'Win7 ripgrep compilation requires Visual Studio C++ Build Tools (vswhere.exe).'
-}
-$visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $visualStudio) {
-    throw 'Visual Studio C++ Build Tools are missing.'
-}
-$vcvars = Join-Path $visualStudio $(if ($Arch -eq 'ia32') { 'VC/Auxiliary/Build/vcvars32.bat' } else { 'VC/Auxiliary/Build/vcvars64.bat' })
-if (-not (Test-Path -LiteralPath $vcvars)) {
-    throw "Missing Visual Studio vcvars script at $vcvars"
-}
-
 $rustTarget = if ($Arch -eq 'ia32') { 'i686-win7-windows-msvc' } else { 'x86_64-win7-windows-msvc' }
 $targetDir = Join-Path $cacheFull "ripgrep-target-$Arch"
-$script = Join-Path $cacheFull "build-ripgrep-$Arch-$([Guid]::NewGuid().ToString('N')).cmd"
+$prevTargetDir = $env:CARGO_TARGET_DIR
+$prevRustFlags = $env:RUSTFLAGS
+$prevBootstrap = $env:RUSTC_BOOTSTRAP
+
+Push-Location $repoDir
 try {
-    [IO.File]::WriteAllLines($script, @(
-        '@echo off',
-        ('call "{0}" >nul' -f $vcvars),
-        'if errorlevel 1 exit /b %errorlevel%',
-        ('set "CARGO_TARGET_DIR={0}"' -f $targetDir),
-        'set "RUSTFLAGS=-C target-feature=+crt-static"',
-        'set "RUSTC_BOOTSTRAP=1"',
-        ('pushd "{0}" || exit /b 1' -f $repoDir),
-        ('cargo +{0} build --locked --profile release-lto -Z build-std=std,panic_abort --target {1} --features pcre2' -f $lock.rustToolchain, $rustTarget),
-        'set "RC=%ERRORLEVEL%"',
-        'popd',
-        'exit /b %RC%'
-    ), [Text.Encoding]::Default)
-    & $env:ComSpec /d /c $script
+    # Cargo resolves host (x86_64 build.rs) and target (i686/x86_64) MSVC toolchains independently;
+    # avoid sourcing vcvars32.bat so host build scripts do not hit LNK1112 on 32-bit targets.
+    $env:CARGO_TARGET_DIR = $targetDir
+    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    $env:RUSTC_BOOTSTRAP = '1'
+    & cargo "+$($lock.rustToolchain)" build --locked --profile release-lto -Z build-std=std,panic_abort --target $rustTarget --features pcre2
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to build ripgrep for $rustTarget."
     }
@@ -73,5 +56,8 @@ try {
     }
     Copy-Item -LiteralPath $builtExe -Destination $outFull -Force
 } finally {
-    Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+    Pop-Location
+    if ($null -eq $prevTargetDir) { Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue } else { $env:CARGO_TARGET_DIR = $prevTargetDir }
+    if ($null -eq $prevRustFlags) { Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue } else { $env:RUSTFLAGS = $prevRustFlags }
+    if ($null -eq $prevBootstrap) { Remove-Item Env:RUSTC_BOOTSTRAP -ErrorAction SilentlyContinue } else { $env:RUSTC_BOOTSTRAP = $prevBootstrap }
 }

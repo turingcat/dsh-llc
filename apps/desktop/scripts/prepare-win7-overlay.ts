@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -425,7 +426,7 @@ async function downloadVerifiedPackageTarball(
   cacheRoot: string,
 ): Promise<string> {
   mkdirSync(cacheRoot, { recursive: true })
-  const safeFile = `${pin.name.replace('/', '+')}-${pin.version}.tgz`
+  const safeFile = `${pin.name.replace(/^@/u, '').replace('/', '+')}-${pin.version}.tgz`
   const cachedPath = join(cacheRoot, safeFile)
   const baseRegistry = registry.replace(/\/+$/u, '')
   const unscoped = pin.name.includes('/') ? pin.name.slice(pin.name.indexOf('/') + 1) : pin.name
@@ -457,6 +458,31 @@ async function downloadVerifiedPackageTarball(
   return cachedPath
 }
 
+/**
+ * Extract an npm tarball (`package/` root) using a CWD-relative archive name so Windows GNU `tar`
+ * never misinterprets drive letters or `@` characters as remote shell specifications.
+ * @param tgzPath - Verified `.tgz` archive path on the local filesystem.
+ * @param destinationDir - Destination directory receiving the stripped package contents.
+ * @param stageRoot - Temporary staging directory owned by the caller for extraction.
+ */
+export function extractPackageTarball(tgzPath: string, destinationDir: string, stageRoot: string): void {
+  const outDir = join(stageRoot, 'out')
+  rmSync(stageRoot, { recursive: true, force: true })
+  mkdirSync(outDir, { recursive: true })
+  try {
+    copyFileSync(tgzPath, join(stageRoot, 'archive.tgz'))
+    execFileSync('tar', ['-xzf', 'archive.tgz', '--strip-components=1', '-C', 'out'], {
+      cwd: stageRoot,
+      windowsHide: true,
+    })
+    rmSync(destinationDir, { recursive: true, force: true })
+    mkdirSync(dirname(destinationDir), { recursive: true })
+    renameSync(outDir, destinationDir)
+  } finally {
+    rmSync(stageRoot, { recursive: true, force: true })
+  }
+}
+
 function runPowerShellScript(scriptPath: string, args: readonly string[]): void {
   execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args], {
     stdio: 'inherit',
@@ -481,11 +507,11 @@ export async function prepareWin7Overlay(options: PrepareWin7OverlayOptions): Pr
 
   try {
     const referenceNodeModules = join(workDir, 'reference', 'node_modules')
+    const tarStageRoot = join(workDir, 'tar-stage')
     for (const pin of pins) {
       const tgzPath = await downloadVerifiedPackageTarball(pin, registry, tarballCache)
       const pkgDir = join(referenceNodeModules, ...pin.name.split('/'))
-      mkdirSync(pkgDir, { recursive: true })
-      execFileSync('tar', ['-xzf', tgzPath, '--strip-components=1', '-C', pkgDir], { windowsHide: true })
+      extractPackageTarball(tgzPath, pkgDir, tarStageRoot)
     }
 
     const defsDir = join(workDir, 'defs')

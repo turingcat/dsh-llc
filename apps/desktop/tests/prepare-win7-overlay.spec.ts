@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,6 +8,7 @@ import { applyRuntimeOverlay } from '../scripts/runtime-overlay.ts'
 import { readPeStaticImports } from '../scripts/pe-imports.ts'
 import {
   buildWin7OverlayFromReference,
+  extractPackageTarball,
   patchLibreOfficeKitRmSource,
   planWin7ShimDefs,
   resolveWin7OverlayLockPins,
@@ -285,5 +287,20 @@ describe('prepare-win7-overlay', () => {
     expect(manifestIa32.entries.some(entry => entry.path === 'node_modules/node-pty/prebuilds/win32-ia32/ucrtbase.dll')).toBe(true)
     expect(createHash('sha256').update(readFileSync(join(overlayIa32, 'files/sharp/dshw7.dll'))).digest('hex'))
       .toBe(manifestIa32.entries.find(entry => entry.path.endsWith('dshw7.dll'))?.sha256)
+  })
+
+  it('extracts tarballs with @ in filenames via a relative stage file and removes staging dir', () => {
+    const root = makeTempDir()
+    const sourceTree = join(root, 'tar-src')
+    writeText(join(sourceTree, 'package', 'lib', 'index.js'), 'export const ok = true\n')
+    const archivePath = join(sourceTree, '@scope+pkg-1.0.0.tgz')
+    execFileSync('tar', ['-czf', '@scope+pkg-1.0.0.tgz', 'package'], { cwd: sourceTree, windowsHide: true })
+
+    const destinationDir = join(root, 'extracted', '@scope', 'pkg')
+    const stageRoot = join(root, 'stage')
+    extractPackageTarball(archivePath, destinationDir, stageRoot)
+
+    expect(readFileSync(join(destinationDir, 'lib', 'index.js'), 'utf8')).toBe('export const ok = true\n')
+    expect(existsSync(stageRoot)).toBe(false)
   })
 })

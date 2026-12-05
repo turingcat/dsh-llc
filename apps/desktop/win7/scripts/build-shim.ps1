@@ -35,6 +35,7 @@ try {
     $obj = Join-Path $workDir "$Name.obj"
     $compileCmd = Join-Path $workDir 'compile.cmd'
     $symOut = Join-Path $workDir 'symbols.txt'
+    $cmdEncoding = [Text.UTF8Encoding]::new($false)
     [IO.File]::WriteAllLines($compileCmd, @(
         '@echo off',
         ('call "{0}" >nul' -f $vcvars),
@@ -42,7 +43,7 @@ try {
         ('cl /nologo /O2 /W4 /MT /c /Fo:"{0}" "{1}"' -f $obj, $source),
         'if errorlevel 1 exit /b %errorlevel%',
         ('dumpbin /nologo /symbols "{0}" > "{1}"' -f $obj, $symOut)
-    ), [Text.Encoding]::Default)
+    ), $cmdEncoding)
     & $env:ComSpec /d /c $compileCmd
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to compile $Name.c for $Arch."
@@ -85,7 +86,7 @@ try {
         ('link /nologo /DLL /DEF:"{0}" /OUT:"{1}" /SUBSYSTEM:WINDOWS,6.01 "{2}" kernel32.lib user32.lib bcrypt.lib dxgi.lib' -f $linkDef, $dllOut, $obj),
         'if errorlevel 1 exit /b %errorlevel%',
         ('dumpbin /nologo /exports "{0}" > "{1}"' -f $dllOut, $exportsOut)
-    ), [Text.Encoding]::Default)
+    ), $cmdEncoding)
     & $env:ComSpec /d /c $linkCmd
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to link $dllOut for $Arch."
