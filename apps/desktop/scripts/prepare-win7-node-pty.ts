@@ -225,6 +225,7 @@ export async function prepareWin7NodePtyOverride(options: {
       const { install: _install, postinstall: _postinstall, ...restScripts } = manifest.scripts
       manifest.scripts = restScripts
     }
+    manifest.gypfile = false
     writeFileSync(manifestPath, `${JSON.stringify(manifest, undefined, 2)}\n`, 'utf8')
 
     if (target === 'win7-x64') {

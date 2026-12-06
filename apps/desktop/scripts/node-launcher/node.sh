@@ -2,20 +2,30 @@
 set -e
 launcher=$0
 while [ -L "$launcher" ]; do
-  directory=$(CDPATH= cd -- "$(dirname -- "$launcher")" && pwd -P)
-  target=$(readlink "$launcher")
+  case "$launcher" in
+    */*) parent=${launcher%/*} ;;
+    *) parent=. ;;
+  esac
+  directory=$(CDPATH= cd -- "${parent:-/}" && pwd -P)
+  target=$(/usr/bin/readlink "$launcher" 2>/dev/null || /bin/readlink "$launcher" 2>/dev/null || readlink "$launcher")
   case "$target" in
     /*) launcher=$target ;;
     *) launcher=$directory/$target ;;
   esac
 done
-dir=$(CDPATH= cd -- "$(dirname -- "$launcher")" && pwd -P)
+case "$launcher" in
+  */*) parent=${launcher%/*} ;;
+  *) parent=. ;;
+esac
+dir=$(CDPATH= cd -- "${parent:-/}" && pwd -P)
 electron=
 
 if [ -n "${DSH_DESKTOP_NODE_EXECUTABLE:-}" ] && [ -x "$DSH_DESKTOP_NODE_EXECUTABLE" ]; then
   electron=$DSH_DESKTOP_NODE_EXECUTABLE
 elif [ -f "$dir/electron-executable.path" ]; then
-  candidate=$(tr -d '\r\n' < "$dir/electron-executable.path")
+  IFS= read -r candidate < "$dir/electron-executable.path" || true
+  cr=$(printf '\r')
+  candidate=${candidate%"$cr"}
   if [ -n "$candidate" ]; then
     case "$candidate" in
       /*) ;;

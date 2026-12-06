@@ -1,7 +1,7 @@
 /** Build one release target with matching Electron and dsh architecture. */
 
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, globSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { dirname, join, resolve } from 'node:path'
 import extractZip from 'extract-zip'
@@ -691,6 +691,14 @@ export async function packageTarget(
     if (hasPrebuiltRuntime) {
       rmSync(buildPaths.electron, { recursive: true, force: true })
       await extractZip(baseElectronArchive, { dir: buildPaths.electron })
+      if (target.platform !== 'win32') {
+        const nodeLauncherDest = join(buildPaths.runtime, 'primary-runtime', 'dependencies', 'node', 'bin', 'node')
+        const nodeLauncherSrc = join(import.meta.dirname, 'node-launcher', 'node.sh')
+        if (existsSync(nodeLauncherDest) && existsSync(nodeLauncherSrc)) {
+          copyFileSync(nodeLauncherSrc, nodeLauncherDest)
+          chmodSync(nodeLauncherDest, 0o755)
+        }
+      }
     }
     process.stdout.write(`desktop package: restored verified base bundle ${restored.version} (${String(restored.files.length)} files) from ${baseBundle}\n`)
   } else {
