@@ -128,7 +128,8 @@ async function main(): Promise<void> {
       createRuntimeProjectMetadata(BUILD_ROOT, release)
       if (TARGET_NAME === 'win7-ia32') {
         // @img/sharp-win32-ia32@0.35.3 declares engines.node "^20.9.0" (unlike x64's ">=20.9.0"),
-        // causing pnpm under Electron's Node 24 runtime to skip the optional N-API prebuild required by the Win7 overlay.
+        // and @deepseek-ai/libreoffice-kit-wasm declares os ["linux"], causing pnpm under Electron's
+        // Node 24 win32-ia32 runtime to skip both optional packages required by Win7 ia32.
         writeFileSync(
           join(BUILD_ROOT, '.pnpmfile.cjs'),
           [
@@ -137,6 +138,9 @@ async function main(): Promise<void> {
             '    readPackage(pkg) {',
             '      if (pkg.name === "@img/sharp-win32-ia32" && pkg.engines && typeof pkg.engines.node === "string") {',
             '        pkg.engines = { ...pkg.engines, node: ">=20.9.0" }',
+            '      }',
+            '      if (pkg.name === "@deepseek-ai/libreoffice-kit-wasm" && Array.isArray(pkg.os)) {',
+            '        delete pkg.os',
             '      }',
             '      return pkg',
             '    },',
@@ -175,6 +179,45 @@ async function main(): Promise<void> {
       await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:win7-overlay', async () => {
         applyRuntimeOverlay(win7Overlay, DSH_OUTPUT_ROOT)
       })
+    }
+    if (officeEngine === 'wasm') {
+      // Electron's ASAR fs.lstatSync(..., { throwIfNoEntry: false }) can return a falsy non-undefined
+      // sentinel for missing entries inside app.asar, making libreoffice-kit's installedPackageExists()
+      // mistake an absent native Linux package for an incomplete install before falling back to WASM.
+      // Win7 ia32 also uses the WASM engine because no win32-ia32 native binary exists.
+      for (const scriptName of ['index.js', 'cli.js'] as const) {
+        const scriptPath = join(DSH_OUTPUT_ROOT, 'node_modules', '@deepseek-ai', 'libreoffice-kit', 'lib', scriptName)
+        if (!existsSync(scriptPath)) continue
+        let content = readFileSync(scriptPath, 'utf8')
+        let changed = false
+        const asarLstatNeedle = 'lstatSync(join(directory, name), { throwIfNoEntry: false }) !== void 0'
+        if (content.includes(asarLstatNeedle)) {
+          content = content.replaceAll(
+            asarLstatNeedle,
+            'Boolean(lstatSync(join(directory, name), { throwIfNoEntry: false })?.isDirectory?.())',
+          )
+          changed = true
+        }
+        const readEngineNeedle = 'async function readEngine(packageFile, backend, target) {\n\tconst root = dirname(packageFile);'
+        if (content.includes(readEngineNeedle)) {
+          content = content.replaceAll(
+            readEngineNeedle,
+            'async function readEngine(packageFile, backend, target) {\n\tconst rawRoot = dirname(packageFile);\n\tconst root = backend === "wasm" ? rawRoot.replace(/([\\\\/]app\\.asar)([\\\\/]|$)/u, "$1.unpacked$2") : rawRoot;',
+          )
+          changed = true
+        }
+        if (TARGET_NAME === 'win7-ia32') {
+          const hostGateNeedle = 'if (platform !== "linux") throw new Error(`Unsupported LibreOfficeKit host: ${platform}-${arch}`);'
+          if (content.includes(hostGateNeedle)) {
+            content = content.replaceAll(
+              hostGateNeedle,
+              'if (platform !== "linux" && !(platform === "win32" && arch === "ia32")) throw new Error(`Unsupported LibreOfficeKit host: ${platform}-${arch}`);',
+            )
+            changed = true
+          }
+        }
+        if (changed) writeFileSync(scriptPath, content, 'utf8')
+      }
     }
     writeFileSync(join(DSH_OUTPUT_ROOT, 'package.json'), `${JSON.stringify({
       name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: release.version, type: 'module',

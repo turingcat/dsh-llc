@@ -1,5 +1,5 @@
 /** Validate the assembled application, including native Office conversion outside ASAR. */
-import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -44,7 +44,7 @@ if (!windows) {
   await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable,
     join(resources, 'runtime'), descriptor)
 } else {
-  const staged = mkdtempSync(join(tmpdir(), 'desktop-smoke-'))
+  const staged = realpathSync.native(mkdtempSync(join(tmpdir(), 'desktop-smoke-')))
   try {
     mirrorApplication(application, staged)
     await smokePreparedRuntime(join(staged, 'resources', 'app.asar', 'dsh'), join(staged, `${DESKTOP_PRODUCT_NAME}.exe`),
