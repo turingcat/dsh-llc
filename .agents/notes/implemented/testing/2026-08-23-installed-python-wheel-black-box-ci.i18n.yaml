@@ -17,9 +17,6 @@
 /agent-note-installed-wheel-python-runtime-pull-request-validation/decision/keyless-behavior:
   en: c1b78f6c3cedd4d2
   zh: 03e267c73af6036b
-/agent-note-installed-wheel-python-runtime-pull-request-validation/decision/real-deepseek-api:
-  en: 0f98f5b5f78b5603
-  zh: 95ee8bafa66d6b1b
 /agent-note-installed-wheel-python-runtime-pull-request-validation/decision/required-targets:
   en: 4eafb728b9b3d596
   zh: e127fdfe44659767
@@ -27,8 +24,8 @@
   en: 04aa439d4e607324
   zh: f4c1d24b6a418cc4
 /agent-note-installed-wheel-python-runtime-pull-request-validation/alternatives-considered:
-  en: 360a7e4cd0f6e1ec
-  zh: 53beb38864ff052d
+  en: 8fdd04d56d85fd95
+  zh: dd959576ecc22e5b
 /agent-note-installed-wheel-python-runtime-pull-request-validation/consequences:
-  en: 6161aae704abdd20
-  zh: 4c81c9f6d1bef7d4
+  en: 7462433dcbcac320
+  zh: 5b84662694d28577
