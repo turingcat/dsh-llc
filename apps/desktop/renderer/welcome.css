@@ -1,18 +1,27 @@
-/* The login window paints one clear dark palette; no native blur material. */
+/* The login window paints one clear light palette; no native blur material. */
 :root {
-  color-scheme: dark;
-  --dsw-alias-label-primary: #f9fafb;
-  --dsw-alias-label-secondary: #cfd3d6;
-  --dsw-alias-label-tertiary: #adb2b8;
-  --dsw-alias-label-primary-inverted: #353638;
-  --dsw-alias-brand-primary: #f9fafb;
-  --dsw-alias-button-primary-hover: #ebeef2;
-  --dsw-alias-button-elevated-fill: #43454a;
-  --dsw-alias-button-floating-hover: #353638;
-  --dsw-alias-border-l2: #ffffff1f;
-  --dsw-alias-border-l4: #ffffff33;
+  color-scheme: light;
+}
+
+:root,
+body,
+body[data-ds-dark-theme] {
+  --dsw-alias-label-primary: #0f1115;
+  --dsw-alias-label-secondary: #61666b;
+  --dsw-alias-label-tertiary: #81858c;
+  --dsw-alias-label-primary-inverted: #ffffff;
+  --dsw-alias-brand-primary: #0f1115;
+  --dsw-alias-button-primary-hover: #43454a;
+  --dsw-alias-button-elevated-fill: #ffffff;
+  --dsw-alias-button-floating-hover: #f1f3f5;
+  --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+  --dsw-alias-border-l4: rgba(0, 0, 0, 0.16);
   --dsw-alias-label-caption: #81858c;
-  --welcome-tint: #17181c;
+  --dsw-alias-state-error-primary: #ec1313;
+  --dsw-alias-toast-bg: #353638;
+  --dsw-alias-toast-label: #ffffff;
+  --welcome-tint: #ffffff;
+  --welcome-input-bg: #f9fafb;
   --ds-transition-duration: 0.2s;
   --ds-transition-duration-slow: 0.3s;
   --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
@@ -34,7 +43,7 @@ body {
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: #17181c;
+  background: var(--welcome-tint);
   font-family: var(--dsw-font-family);
   font-weight: 400;
 }
@@ -82,6 +91,7 @@ body {
   width: 44px;
   height: 44px;
   border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   user-select: none;
   -webkit-user-drag: none;
 }
@@ -256,8 +266,8 @@ body {
   border: 1px solid var(--dsw-alias-border-l4);
   border-radius: 12px;
   outline: none;
-  background: #17181c;
-  color: #f9fafb;
+  background: var(--welcome-input-bg);
+  color: var(--dsw-alias-label-primary);
   font-family: inherit;
   font-weight: inherit;
   font-size: 14px;
@@ -266,6 +276,7 @@ body {
 }
 
 .key-field input:focus {
+  background: #ffffff;
   border-color: var(--dsw-alias-brand-primary);
 }
 
@@ -279,7 +290,7 @@ body {
   top: 100%;
   width: 100%;
   margin: 8px 0 0;
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-state-error-primary);
   font-size: 14px;
   line-height: 22px;
 }

@@ -9,6 +9,7 @@ import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { WelcomeNotice, WelcomeSignInResult } from '../src/welcome-api.ts'
 
 const html = readFileSync(join(import.meta.dirname, '../renderer/welcome.html'), 'utf8')
+const stylesheet = readFileSync(join(import.meta.dirname, '../renderer/welcome.css'), 'utf8')
 afterEach(cleanup)
 
 const signedOut = (): AccountView => ({ links: { usageUrl: 'http://localhost/usage', topUpUrl: 'http://localhost/top_up' }, status: 'signed-out', attempt: null })
@@ -69,6 +70,14 @@ describe('desktop welcome presentation', () => {
     expect([...html.matchAll(/>([^<]*\p{L}[^<]*)</gu)]).toEqual([])
     expect(html).toContain("default-src 'none'")
     expect(html).toContain("form-action 'none'")
+  })
+
+  it('uses a light palette regardless of dark-theme attributes', () => {
+    expect(stylesheet).toContain('color-scheme: light;')
+    expect(stylesheet).toContain('body[data-ds-dark-theme]')
+    expect(stylesheet).toContain('--welcome-tint: #ffffff;')
+    expect(stylesheet).toContain('--dsw-alias-label-primary: #0f1115;')
+    expect(stylesheet).not.toContain('#17181c')
   })
 })
 

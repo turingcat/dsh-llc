@@ -4,10 +4,10 @@ import { app, BrowserWindow, ipcMain, type BrowserWindowConstructorOptions, type
 import type { DesktopLocale } from './locale.ts'
 import { WELCOME_IPC, type WelcomeOperations, type WelcomeSignInResult } from './welcome-api.ts'
 
-/** Solid background the welcome window paints before its document loads; the login form's own dark palette. */
-const WELCOME_BACKGROUND = '#17181c'
+/** Solid background the welcome window paints before its document loads; the login form's own light palette. */
+const WELCOME_BACKGROUND = '#ffffff'
 /** Title-bar overlay colors matching {@link WELCOME_BACKGROUND}. */
-const WELCOME_OVERLAY = { color: WELCOME_BACKGROUND, symbolColor: '#f9fafb', height: 42 }
+const WELCOME_OVERLAY = { color: WELCOME_BACKGROUND, symbolColor: '#0f1115', height: 42 }
 
 /**
  * Resolve the fixed-size welcome window's native material and controls.

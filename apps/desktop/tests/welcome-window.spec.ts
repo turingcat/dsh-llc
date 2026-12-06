@@ -51,7 +51,7 @@ describe('desktop welcome window', () => {
     expect(options).toMatchObject({
       width: 600, height: 700, useContentSize: true, center: true, show: false,
       resizable: false, maximizable: false, fullscreenable: false,
-      backgroundColor: '#17181c',
+      backgroundColor: '#ffffff',
       webPreferences: {
         nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
         additionalArguments: ['--dsh-welcome-locale=zh-CN'],
@@ -65,7 +65,7 @@ describe('desktop welcome window', () => {
     if (platform === 'darwin') {
       expect(options.trafficLightPosition).toEqual({ x: 21, y: 21 })
     } else if (platform === 'win32') {
-      expect(options.titleBarOverlay).toEqual({ color: '#17181c', symbolColor: '#f9fafb', height: 42 })
+      expect(options.titleBarOverlay).toEqual({ color: '#ffffff', symbolColor: '#0f1115', height: 42 })
     }
   })
 
