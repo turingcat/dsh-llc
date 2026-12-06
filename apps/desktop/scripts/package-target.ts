@@ -34,6 +34,7 @@ import {
   DESKTOP_BUILD_VERSION_SOURCE_TAG,
   resolveDesktopBuildVersion,
   validateDesktopBuildVersion,
+  validateDesktopTagVersion,
 } from './desktop-build-version.mjs'
 import { createDesktopVersionTag, planDesktopVersionTag } from './desktop-tag-version.ts'
 import { assertDesktopChangelogCoversVersion } from './desktop-changelog-gate.ts'
@@ -310,6 +311,8 @@ interface DesktopPackageInvocation {
   readonly baseBundle: string | undefined
   /** Build identifier to publish under, when this build does not publish the product version. */
   readonly requestedBuildVersion: string | undefined
+  /** Treat `--build-version` as an independent SemVer release tag version instead of extending `productVersion`. */
+  readonly tagVersion: boolean
 }
 
 function hostTargetName(platform: NodeJS.Platform, arch: string): DesktopPackageTargetName {
@@ -372,6 +375,7 @@ export function parseDesktopPackageInvocation(
       'base-only': { type: 'boolean', default: false },
       'base-bundle': { type: 'string' },
       'build-version': { type: 'string' },
+      'tag-version': { type: 'boolean', default: false },
     },
   })
   if (positionals.length > 1) throw new Error('desktop package: expected at most one target')
@@ -398,6 +402,10 @@ export function parseDesktopPackageInvocation(
   if (values['build-version'] !== undefined && (requestedBuildVersion === undefined || requestedBuildVersion === '')) {
     throw new Error('desktop package: --build-version requires a value')
   }
+  const tagVersion = values['tag-version']
+  if (tagVersion && (requestedBuildVersion === undefined || requestedBuildVersion === AUTOMATIC_BUILD_VERSION)) {
+    throw new Error('desktop package: --tag-version requires an explicit SemVer --build-version')
+  }
   return {
     target: resolveDesktopPackageTarget(name, hostPlatform, hostArch),
     directory: values.dir,
@@ -408,6 +416,7 @@ export function parseDesktopPackageInvocation(
     baseOnly: values['base-only'],
     baseBundle,
     requestedBuildVersion,
+    tagVersion,
   }
 }
 
@@ -496,6 +505,12 @@ async function resolveRequestedBuildVersion(
   environment: NodeJS.ProcessEnv,
 ): Promise<DesktopResolvedBuildVersion> {
   const requested = invocation.requestedBuildVersion
+  if (invocation.tagVersion) {
+    if (requested === undefined || requested === AUTOMATIC_BUILD_VERSION) {
+      throw new Error('desktop package: --tag-version requires an explicit SemVer --build-version')
+    }
+    return { version: validateDesktopTagVersion(requested), fromVersionTag: true }
+  }
   if (invocation.selfSigned && requested === undefined) return { version: productVersion, fromVersionTag: false }
   if (invocation.selfSigned && requested === AUTOMATIC_BUILD_VERSION) throw new Error('desktop package: self-signed builds require an explicit version instead of auto')
   if (requested === undefined) {

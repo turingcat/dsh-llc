@@ -93,6 +93,12 @@ describe('desktop package target', () => {
     expect(parseDesktopPackageInvocation(['--', '--check'], 'darwin', 'arm64').check).toBe(true)
     expect(() => parseDesktopPackageInvocation(['mac-arm64', '--build-version', '  '], 'darwin', 'arm64'))
       .toThrow(/--build-version requires a value/u)
+    expect(parseDesktopPackageInvocation(['mac-arm64', '--self-signed', '--build-version', '0.2.0-rc.1', '--tag-version'], 'darwin', 'arm64'))
+      .toMatchObject({ requestedBuildVersion: '0.2.0-rc.1', tagVersion: true, selfSigned: true })
+    expect(() => parseDesktopPackageInvocation(['win-x64', '--tag-version'], 'win32', 'x64'))
+      .toThrow(/--tag-version requires an explicit SemVer --build-version/u)
+    expect(() => parseDesktopPackageInvocation(['win-x64', '--build-version', 'auto', '--tag-version'], 'win32', 'x64'))
+      .toThrow(/--tag-version requires an explicit SemVer --build-version/u)
   })
 
   it('keeps electron-builder publishing disabled for the separate validated upload', () => {
