@@ -127,16 +127,16 @@ async function main(): Promise<void> {
       cpSync(join(PACKAGE_SET_ROOT, DESKTOP_PACKAGES_DIR), join(BUILD_ROOT, DESKTOP_PACKAGES_DIR), { recursive: true })
       createRuntimeProjectMetadata(BUILD_ROOT, release)
       if (TARGET_NAME === 'win7-ia32') {
-        // @img/sharp-win32-ia32@0.35.3 declares engines.node "^20.9.0" (unlike x64's ">=20.9.0"),
-        // and @deepseek-ai/libreoffice-kit-wasm declares os ["linux"], causing pnpm under Electron's
-        // Node 24 win32-ia32 runtime to skip both optional packages required by Win7 ia32.
+        // @img/sharp-win32-ia32@0.35.3 ("^20.9.0") and node-addon-require-builtin-win32-ia32-msvc (">=20 <23")
+        // declare upper-bounded engines.node unlike their x64 siblings, and @deepseek-ai/libreoffice-kit-wasm
+        // declares os ["linux"], causing pnpm under Electron's Node 24 win32-ia32 runtime to skip them.
         writeFileSync(
           join(BUILD_ROOT, '.pnpmfile.cjs'),
           [
             'module.exports = {',
             '  hooks: {',
             '    readPackage(pkg) {',
-            '      if (pkg.name === "@img/sharp-win32-ia32" && pkg.engines && typeof pkg.engines.node === "string") {',
+            '      if ((pkg.name === "@img/sharp-win32-ia32" || pkg.name === "node-addon-require-builtin-win32-ia32-msvc") && pkg.engines && typeof pkg.engines.node === "string") {',
             '        pkg.engines = { ...pkg.engines, node: ">=20.9.0" }',
             '      }',
             '      if (pkg.name === "@deepseek-ai/libreoffice-kit-wasm" && Array.isArray(pkg.os)) {',
