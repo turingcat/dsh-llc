@@ -27,7 +27,9 @@
 
 ; 安装器日志直传端点与共享密钥由构建期可选注入；未注入时静默跳过上报。
 !ifdef INSTALLER_BUILD_DIR
-  !include /NONFATAL "${INSTALLER_BUILD_DIR}\installer-log-config.nsh"
+  !if /FileExists "${INSTALLER_BUILD_DIR}\installer-log-config.nsh"
+    !include "${INSTALLER_BUILD_DIR}\installer-log-config.nsh"
+  !endif
 !endif
 !ifndef INSTALLER_LOG_UPLOAD_URL
   !define INSTALLER_LOG_UPLOAD_URL ""

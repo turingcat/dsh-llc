@@ -131,6 +131,7 @@ export function createElectronBuilderConfig(
       ...(selfSigned ? { dshSelfSigned: true } : {}),
       dshMandatoryUpdatePolicy: policy,
       ...gatewayOrigin === undefined ? {} : { dshGatewayUpdateOrigin: gatewayOrigin },
+      ...extensions.productUrl === undefined ? {} : { homepage: extensions.productUrl },
       ...desktopExtensionExtraMetadata(extensions),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },

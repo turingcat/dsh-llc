@@ -19,7 +19,10 @@ describe('temporary macOS signing identity', () => {
     const sign = run.mock.calls.find(([command, args]) => command === '/usr/bin/codesign' && args.includes('--sign'))![1]
     expect(sign[sign.indexOf('--sign') + 1]).toBe('A'.repeat(40))
     expect(sign).toContain('--timestamp=none')
-    expect(run.mock.calls.some(([, args]) => args[0] === 'list-keychains' || args[0] === 'add-trusted-cert')).toBe(false)
+    expect(run.mock.calls.some(([, args]) => args[0] === 'add-trusted-cert')).toBe(false)
+    const searchListCalls = run.mock.calls.map(([, args]) => args).filter(args => args[0] === 'list-keychains')
+    expect(searchListCalls).toHaveLength(3)
+    expect(searchListCalls[2]).toEqual(['list-keychains', '-d', 'user', '-s', ...USER_KEYCHAINS])
     expect(run.mock.calls.at(-1)?.[1][0]).toBe('delete-keychain')
   })
   it('scopes signing to the imported identity and removes credentials before invoking the build', async () => {

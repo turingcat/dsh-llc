@@ -17,7 +17,10 @@ function execute(command, args) {
   }
   catch (error) {
     // execFile errors contain the command line, including private-key passwords.
-    throw new Error(`desktop macOS signing: ${command} ${args[0]} failed; check certificate, password, and signing access`)
+    const detail = command === '/usr/bin/codesign' && typeof error?.stderr === 'string' && error.stderr.trim() !== ''
+      ? ` (${error.stderr.trim().split(/\r?\n/u)[0]})`
+      : ''
+    throw new Error(`desktop macOS signing: ${command} ${args[0]} failed${detail}; check certificate, password, and signing access`)
   }
 }
 
@@ -38,8 +41,7 @@ function readUserKeychains(run) {
  * Import and authorize the required p12 before work; delete the owned keychain after work settles.
  * Children receive only its path, never the p12 password. Existing login keychains are not unlocked.
  * codesign resolves an identity only from a keychain on the user search list, so the owned keychain
- * is prepended during the run and the previous list is restored before deletion.
- * Local self-signed identities use only the explicit keychain without changing the user search list.
+ * is prepended during the run and the previous list is restored before deletion (without touching trust settings).
  * Abrupt process termination requires the CI runner to clean its temporary directory.
  * @param {NodeJS.ProcessEnv} environment Validated platform configuration with local CSC_LINK and CSC_KEY_PASSWORD.
  * @param {(environment: NodeJS.ProcessEnv) => Promise<void>} action All signing work, settled before cleanup.
@@ -64,13 +66,11 @@ export async function withMacOSSigningKeychain(environment, action, run = execut
     security(['unlock-keychain', '-p', password, keychain])
     security(['set-keychain-settings', keychain])
     security(['import', certificate, '-k', keychain, '-P', exportPassword, '-T', '/usr/bin/codesign', '-T', '/usr/bin/productbuild'])
-    security(['set-key-partition-list', '-S', 'apple-tool:,apple:', '-s', '-k', password, keychain])
+    security(['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychain])
     // codesign ignores --keychain unless that file is also on the search list
     // (https://github.com/electron-userland/electron-builder/issues/1457).
-    if (!selfSigned) {
-      previousKeychains = readUserKeychains(run)
-      security(['list-keychains', '-d', 'user', '-s', keychain, ...previousKeychains])
-    }
+    previousKeychains = readUserKeychains(run)
+    security(['list-keychains', '-d', 'user', '-s', keychain, ...previousKeychains])
     const probe = join(directory, 'probe')
     run('/bin/cp', ['/usr/bin/true', probe])
     run('/usr/bin/codesign', ['--force', '--sign', selfSigned ? environment.DSH_DESKTOP_MACOS_SIGNING_IDENTITY

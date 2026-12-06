@@ -126,6 +126,26 @@ async function main(): Promise<void> {
       copyFileSync(join(PACKAGE_SET_ROOT, DESKTOP_PACKAGE_SET_FILE), join(BUILD_ROOT, DESKTOP_PACKAGE_SET_FILE))
       cpSync(join(PACKAGE_SET_ROOT, DESKTOP_PACKAGES_DIR), join(BUILD_ROOT, DESKTOP_PACKAGES_DIR), { recursive: true })
       createRuntimeProjectMetadata(BUILD_ROOT, release)
+      if (TARGET_NAME === 'win7-ia32') {
+        // @img/sharp-win32-ia32@0.35.3 declares engines.node "^20.9.0" (unlike x64's ">=20.9.0"),
+        // causing pnpm under Electron's Node 24 runtime to skip the optional N-API prebuild required by the Win7 overlay.
+        writeFileSync(
+          join(BUILD_ROOT, '.pnpmfile.cjs'),
+          [
+            'module.exports = {',
+            '  hooks: {',
+            '    readPackage(pkg) {',
+            '      if (pkg.name === "@img/sharp-win32-ia32" && pkg.engines && typeof pkg.engines.node === "string") {',
+            '        pkg.engines = { ...pkg.engines, node: ">=20.9.0" }',
+            '      }',
+            '      return pkg',
+            '    },',
+            '  },',
+            '}',
+            '',
+          ].join('\n'),
+        )
+      }
     })
     const win7Overlay = isWin7Target(TARGET_NAME)
       ? resolveWin7OverlayDirectory(BUILD_PATHS.win7Overlay, process.env)
