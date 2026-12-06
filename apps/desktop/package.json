@@ -3,7 +3,7 @@
   "description": "Electron desktop shell for a bundled dsh runtime and external plugins",
   "homepage": "https://github.com/turingcat/dsh-llc",
   "productName": "HeyBuddy",
-  "version": "0.2.0-rc.2",
+  "version": "0.2.0-rc.3",
   "private": true,
   "license": "MIT",
   "type": "module",
