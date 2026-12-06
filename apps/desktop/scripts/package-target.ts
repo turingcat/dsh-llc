@@ -56,6 +56,7 @@ import {
 import {
   DESKTOP_BASE_BUNDLE_ENV,
   restoreDesktopBaseBundle,
+  restoreDesktopWorkspaceDependencyOutputs,
   verifyDesktopBaseBundle,
 } from './desktop-base-bundle.ts'
 
@@ -700,6 +701,15 @@ export async function packageTarget(
       runtime: buildPaths.runtime,
       win7Overlay: buildPaths.win7Overlay,
     }, productVersion, target.name)
+    const restoredWorkspaceDeps = restoreDesktopWorkspaceDependencyOutputs({
+      repositoryRoot: REPOSITORY_ROOT,
+      appRoot: APP_ROOT,
+      packedDirectories: [
+        buildPaths.packedDsh,
+        buildPaths.packedVendor,
+        buildPaths.packedLandlock,
+      ],
+    })
     hasPrebuiltRuntime = restored.target !== undefined
       && restored.files.some(file => file.path === 'electron/electron.zip')
       && restored.files.some(file => file.path.startsWith('runtime/'))
@@ -715,7 +725,7 @@ export async function packageTarget(
         }
       }
     }
-    process.stdout.write(`desktop package: restored verified base bundle ${restored.version} (${String(restored.files.length)} files) from ${baseBundle}\n`)
+    process.stdout.write(`desktop package: restored verified base bundle ${restored.version} (${String(restored.files.length)} files, ${String(restoredWorkspaceDeps.length)} desktop workspace dependencies) from ${baseBundle}\n`)
   } else {
     await execute(['run', 'build:official'], buildEnv, REPOSITORY_ROOT)
     await execute(['run', 'release:pack', '--family', 'dsh', '--out', buildPaths.packedDsh, ...packArguments], buildEnv, REPOSITORY_ROOT)

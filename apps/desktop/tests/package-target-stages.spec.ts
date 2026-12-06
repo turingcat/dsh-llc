@@ -6,7 +6,7 @@ import { withMacOSNotarizationProxy } from '../scripts/macos-notarization-proxy.
 import { packageMacOSArtifacts } from '../scripts/package-macos.ts'
 import { withWindowsSigningStage } from '../scripts/windows-signing-stage.mjs'
 import { prepareWindowsSignatureCacheDirectory } from '../scripts/windows-signature-cache-directory.mjs'
-import { restoreDesktopBaseBundle } from '../scripts/desktop-base-bundle.ts'
+import { restoreDesktopBaseBundle, restoreDesktopWorkspaceDependencyOutputs } from '../scripts/desktop-base-bundle.ts'
 import { smokePrimaryRuntime } from '../scripts/prepare-primary-runtime.ts'
 import { prepareWin7NodePtyOverride } from '../scripts/prepare-win7-node-pty.ts'
 import { prepareWin7Overlay } from '../scripts/prepare-win7-overlay.ts'
@@ -26,6 +26,7 @@ vi.mock('../scripts/prepare-win7-overlay.ts', () => ({
 vi.mock('../scripts/desktop-base-bundle.ts', () => ({
   DESKTOP_BASE_BUNDLE_ENV: 'DSH_DESKTOP_BASE_BUNDLE',
   restoreDesktopBaseBundle: vi.fn(() => ({ schemaVersion: 1 as const, version: '0.2.0-rc.2', files: [] })),
+  restoreDesktopWorkspaceDependencyOutputs: vi.fn(() => []),
   verifyDesktopBaseBundle: vi.fn(() => ({ schemaVersion: 1 as const, version: '0.2.0-rc.2', files: [] })),
 }))
 
@@ -74,6 +75,7 @@ it('checks self-signed macOS packages without notarization or release records', 
   expect(stages).toContain('exec tsx scripts/smoke-packaged-runtime.ts')
   expect(stages.some(stage => stage.includes('--prepackaged') && stage.includes('zip'))).toBe(true)
   expect(stages.some(stage => stage.includes('--prepackaged') && stage.includes('dmg'))).toBe(true)
+  expect(restoreDesktopWorkspaceDependencyOutputs).not.toHaveBeenCalled()
   expect(withMacOSNotarizationProxy).not.toHaveBeenCalled()
   expect(packageMacOSArtifacts).not.toHaveBeenCalled()
   expect(writeFileSync).not.toHaveBeenCalled()
@@ -250,6 +252,14 @@ it('restores a verified prebuilt base bundle and skips workspace core build and 
   }, run)
   expect(restoreDesktopBaseBundle).toHaveBeenCalledOnce()
   expect(vi.mocked(restoreDesktopBaseBundle).mock.calls[0]?.[0]).toBe('/fixture/base.tar.gz')
+  expect(restoreDesktopWorkspaceDependencyOutputs).toHaveBeenCalledOnce()
+  const restoreDepsCall = vi.mocked(restoreDesktopWorkspaceDependencyOutputs).mock.calls[0]?.[0]
+  expect(restoreDepsCall?.repositoryRoot).toMatch(/dsh-llc$/u)
+  expect(restoreDepsCall?.appRoot).toMatch(/apps[\\/]desktop$/u)
+  expect(restoreDepsCall?.packedDirectories).toHaveLength(3)
+  expect(restoreDepsCall?.packedDirectories[0]).toMatch(/packed[\\/]dsh$/u)
+  expect(restoreDepsCall?.packedDirectories[1]).toMatch(/packed[\\/]vendor$/u)
+  expect(restoreDepsCall?.packedDirectories[2]).toMatch(/packed[\\/]landlock$/u)
   expect(stages.some(stage => stage.includes('build:official'))).toBe(false)
   expect(stages.some(stage => stage.includes('release:pack'))).toBe(false)
   expect(stages.some(stage => stage.includes('desktop-host'))).toBe(false)

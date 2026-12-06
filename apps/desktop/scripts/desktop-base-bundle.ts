@@ -7,6 +7,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  globSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -18,7 +19,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
+import * as yaml from 'js-yaml'
 import type { DesktopAutoUpdateTarget } from './desktop-auto-update-environment.mjs'
 
 /** Environment variable selecting a verified prebuilt base bundle archive or directory. */
@@ -690,4 +692,261 @@ export function restoreDesktopBaseBundle(
   } finally {
     rmSync(tempRoot, { recursive: true, force: true })
   }
+}
+
+/** Options for restoring built outputs of workspace production dependencies from packed tarballs. */
+export interface RestoreDesktopWorkspaceDependenciesOptions {
+  /** Root directory of the `dsh-llc` workspace repository containing `pnpm-workspace.yaml`. */
+  readonly repositoryRoot: string
+  /** Desktop application directory (`apps/desktop`) whose production dependencies are resolved. */
+  readonly appRoot: string
+  /** Directories containing prebuilt `.tgz` tarballs (e.g. `packed/dsh`, `packed/vendor`, `packed/landlock`). */
+  readonly packedDirectories: readonly string[]
+}
+
+interface WorkspacePackageEntry {
+  readonly dir: string
+  readonly manifest: Record<string, unknown>
+}
+
+const WORKSPACE_BUILD_OUTPUT_DIRS = ['lib', 'dist', 'out'] as const
+const RUNTIME_ENTRYPOINT_IGNORED_EXTENSIONS = ['.d.ts', '.d.mts', '.d.cts', '.ts', '.css'] as const
+const RUNTIME_ENTRYPOINT_EXTENSIONLESS_SUFFIXES = ['', '.js', '.mjs', '.cjs', '/index.js'] as const
+const SKIPPED_EXPORT_CONDITION_KEYS = new Set(['types', 'source', 'browser'])
+
+function readJsonRecord(filePath: string, label: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+  } catch (error) {
+    throw new Error(`desktop base bundle: failed to parse ${label} at ${filePath}: ${String(error)}`)
+  }
+  if (!isPlainRecord(parsed)) {
+    throw new Error(`desktop base bundle: ${label} at ${filePath} must be a JSON object`)
+  }
+  return parsed
+}
+
+function readWorkspacePackageMap(repositoryRoot: string): ReadonlyMap<string, WorkspacePackageEntry> {
+  const workspacePath = join(repositoryRoot, 'pnpm-workspace.yaml')
+  if (!existsSync(workspacePath)) {
+    throw new Error(`desktop base bundle: missing workspace manifest at ${workspacePath}`)
+  }
+  const parsedWorkspace: unknown = yaml.load(readFileSync(workspacePath, 'utf8'))
+  if (
+    !isPlainRecord(parsedWorkspace)
+    || !Array.isArray(parsedWorkspace.packages)
+    || !parsedWorkspace.packages.every((pattern): pattern is string => typeof pattern === 'string')
+  ) {
+    throw new Error(`desktop base bundle: invalid packages list in ${workspacePath}`)
+  }
+  const manifestPaths = globSync(
+    parsedWorkspace.packages.map(pattern => `${pattern}/package.json`),
+    { cwd: repositoryRoot },
+  ).sort(compareLexical)
+  const packages = new Map<string, WorkspacePackageEntry>()
+  for (const relativeManifest of manifestPaths) {
+    const manifestPath = join(repositoryRoot, relativeManifest)
+    const manifest = readJsonRecord(manifestPath, 'workspace package manifest')
+    if (typeof manifest.name !== 'string' || manifest.name.trim() === '') continue
+    packages.set(manifest.name, {
+      dir: dirname(manifestPath),
+      manifest,
+    })
+  }
+  return packages
+}
+
+function collectRuntimeDependencyNames(manifest: Readonly<Record<string, unknown>>): string[] {
+  const names = new Set<string>()
+  for (const section of ['dependencies', 'optionalDependencies'] as const) {
+    const record = manifest[section]
+    if (isPlainRecord(record)) {
+      for (const name of Object.keys(record)) names.add(name)
+    }
+  }
+  return [...names].sort(compareLexical)
+}
+
+function collectTarballPaths(packedDirectories: readonly string[]): string[] {
+  const tarballs: string[] = []
+  for (const directory of packedDirectories) {
+    if (!existsSync(directory) || !statSync(directory).isDirectory()) continue
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.tgz')) {
+        tarballs.push(join(directory, entry.name))
+      }
+    }
+  }
+  tarballs.sort(compareLexical)
+  return tarballs
+}
+
+function readTarballPackageName(tarballPath: string): string | undefined {
+  const rawManifest = execFileSync('tar', ['-xOzf', basename(tarballPath), 'package/package.json'], {
+    cwd: dirname(tarballPath),
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  const parsed: unknown = JSON.parse(rawManifest)
+  if (isPlainRecord(parsed) && typeof parsed.name === 'string' && parsed.name.trim() !== '') {
+    return parsed.name
+  }
+  return undefined
+}
+
+function collectDeclaredRuntimeEntrypoints(manifest: Readonly<Record<string, unknown>>): string[] {
+  const entries = new Set<string>()
+  const addTarget = (raw: unknown): void => {
+    if (typeof raw !== 'string') return
+    const trimmed = raw.trim()
+    if (trimmed === '' || trimmed.includes('*')) return
+    const normalized = trimmed.replace(/^\.\//u, '').replace(/^\/+/u, '')
+    if (normalized === '' || normalized.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) return
+    if (RUNTIME_ENTRYPOINT_IGNORED_EXTENSIONS.some(ext => normalized.endsWith(ext))) return
+    entries.add(normalized)
+  }
+  addTarget(manifest.main)
+  addTarget(manifest.module)
+  const visitExports = (value: unknown): void => {
+    if (typeof value === 'string') {
+      addTarget(value)
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visitExports(item)
+      return
+    }
+    if (isPlainRecord(value)) {
+      for (const [key, child] of Object.entries(value)) {
+        if (SKIPPED_EXPORT_CONDITION_KEYS.has(key)) continue
+        visitExports(child)
+      }
+    }
+  }
+  if (manifest.exports !== undefined) visitExports(manifest.exports)
+  return [...entries].sort(compareLexical)
+}
+
+function resolveRuntimeEntrypointInDirectory(directory: string, normalizedEntry: string): boolean {
+  const suffixes = extname(normalizedEntry) === ''
+    ? RUNTIME_ENTRYPOINT_EXTENSIONLESS_SUFFIXES
+    : ['']
+  for (const suffix of suffixes) {
+    const candidate = join(directory, `${normalizedEntry}${suffix}`)
+    if (statSync(candidate, { throwIfNoEntry: false })?.isFile() === true) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Restore built package outputs (`lib/`, `dist/`, `out/`, and declared runtime entrypoints) for
+ * `apps/desktop`'s transitive workspace production dependencies from packed base-bundle tarballs.
+ *
+ * When packaging with `--base-bundle` skips `pnpm run build:official`, pnpm workspace symlinks under
+ * `node_modules/` still point directly to unbuilt workspace directories lacking gitignored `lib/`.
+ * Restoring those outputs from the verified packed tarballs ensures `electron-builder` bundles
+ * runnable compiled modules into `app.asar/node_modules/`.
+ * @param options - Repository root, Desktop app root, and directories of packed `.tgz` tarballs.
+ * @returns Lexicographically sorted workspace package names whose outputs were restored.
+ */
+export function restoreDesktopWorkspaceDependencyOutputs(
+  options: RestoreDesktopWorkspaceDependenciesOptions,
+): readonly string[] {
+  const repositoryRoot = resolve(options.repositoryRoot)
+  const appRoot = resolve(options.appRoot)
+  const workspacePackages = readWorkspacePackageMap(repositoryRoot)
+  const appManifest = readJsonRecord(join(appRoot, 'package.json'), 'desktop package manifest')
+
+  const requiredWorkspacePackages = new Set<string>()
+  const queue = collectRuntimeDependencyNames(appManifest)
+  while (queue.length > 0) {
+    const next = queue.shift()
+    if (next === undefined || requiredWorkspacePackages.has(next)) continue
+    const workspaceEntry = workspacePackages.get(next)
+    if (workspaceEntry === undefined) continue
+    requiredWorkspacePackages.add(next)
+    for (const transitiveDep of collectRuntimeDependencyNames(workspaceEntry.manifest)) {
+      if (!requiredWorkspacePackages.has(transitiveDep) && workspacePackages.has(transitiveDep)) {
+        queue.push(transitiveDep)
+      }
+    }
+  }
+
+  const orderedPackages = [...requiredWorkspacePackages].sort(compareLexical)
+  if (orderedPackages.length === 0) return []
+
+  const allTarballs = collectTarballPaths(options.packedDirectories.map(dir => resolve(dir)))
+  const inspectedTarballs = new Set<string>()
+  const packageToTarball = new Map<string, string>()
+
+  const inspectTarball = (tarballPath: string): string | undefined => {
+    inspectedTarballs.add(tarballPath)
+    const name = readTarballPackageName(tarballPath)
+    if (name !== undefined && !packageToTarball.has(name)) {
+      packageToTarball.set(name, tarballPath)
+    }
+    return name
+  }
+
+  const locateTarball = (pkgName: string): string => {
+    const cached = packageToTarball.get(pkgName)
+    if (cached !== undefined) return cached
+
+    const expectedPrefix = `${pkgName.replace(/^@/u, '').replaceAll('/', '-')}-`
+    for (const tarballPath of allTarballs) {
+      if (inspectedTarballs.has(tarballPath) || !basename(tarballPath).startsWith(expectedPrefix)) continue
+      if (inspectTarball(tarballPath) === pkgName) return tarballPath
+    }
+    for (const tarballPath of allTarballs) {
+      if (inspectedTarballs.has(tarballPath)) continue
+      if (inspectTarball(tarballPath) === pkgName) return tarballPath
+    }
+    throw new Error(`desktop base bundle: missing packed tarball for desktop workspace dependency ${pkgName}`)
+  }
+
+  for (const pkgName of orderedPackages) {
+    const workspaceEntry = workspacePackages.get(pkgName)
+    if (workspaceEntry === undefined) continue
+    const tarballPath = locateTarball(pkgName)
+    const tempRoot = mkdtempSync(join(tmpdir(), 'dsh-base-dep-'))
+    try {
+      const extracted = extractArchiveToTempDir(tarballPath, tempRoot)
+      const extractedPackage = join(extracted, 'package')
+      if (!existsSync(extractedPackage) || !statSync(extractedPackage).isDirectory()) {
+        throw new Error(`desktop base bundle: packed tarball for ${pkgName} lacks package/ root`)
+      }
+
+      for (const dirName of WORKSPACE_BUILD_OUTPUT_DIRS) {
+        const sourceDir = join(extractedPackage, dirName)
+        if (existsSync(sourceDir) && statSync(sourceDir).isDirectory()) {
+          const targetDir = join(workspaceEntry.dir, dirName)
+          rmSync(targetDir, { recursive: true, force: true })
+          cpSync(sourceDir, targetDir, { recursive: true })
+        }
+      }
+
+      for (const entry of collectDeclaredRuntimeEntrypoints(workspaceEntry.manifest)) {
+        if (!resolveRuntimeEntrypointInDirectory(workspaceEntry.dir, entry)) {
+          const sourceEntry = join(extractedPackage, entry)
+          if (statSync(sourceEntry, { throwIfNoEntry: false })?.isFile() === true) {
+            const destinationEntry = join(workspaceEntry.dir, entry)
+            mkdirSync(dirname(destinationEntry), { recursive: true })
+            copyFileSync(sourceEntry, destinationEntry)
+          }
+        }
+        if (!resolveRuntimeEntrypointInDirectory(workspaceEntry.dir, entry)) {
+          throw new Error(
+            `desktop base bundle: restored workspace dependency ${pkgName} is missing runtime entrypoint ${entry}`,
+          )
+        }
+      }
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true })
+    }
+  }
+
+  return orderedPackages
 }

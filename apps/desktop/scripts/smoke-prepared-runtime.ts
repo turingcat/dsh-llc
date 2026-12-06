@@ -27,7 +27,20 @@ export async function smokePreparedRuntime(
     NARB_NATIVE_CACHE_DIR: cache, NARB_DISABLE_NATIVE_CACHE: '0' }
   try {
     const archive = runtimeArchivePath(root)
-    if (archive !== undefined) await verifyRuntimeArchive(archive, descriptor)
+    if (archive !== undefined) {
+      await verifyRuntimeArchive(archive, descriptor)
+      const { stdout: mainSmokeStdout } = await promisify(execFile)(node, [
+        '--experimental-vm-modules',
+        '--disable-warning=ExperimentalWarning',
+        resolve(import.meta.dirname, '../tests/fixtures/main-entry-smoke.mjs'),
+        archive,
+      ], {
+        timeout: 60_000,
+        windowsHide: true,
+        env: desktopNodeEnvironment(node, join(resourcesRuntime, 'bin'), environment),
+      })
+      process.stdout.write(mainSmokeStdout)
+    }
     const { stdout } = await promisify(execFile)(node, [
       '--expose-internals', resolve(import.meta.dirname, '../tests/fixtures/runtime-payload-smoke.mjs'), root, resourcesRuntime,
     ], { timeout: 120_000, windowsHide: true,
