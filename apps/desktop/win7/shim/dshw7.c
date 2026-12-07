@@ -1,11 +1,13 @@
 /*
- * dshw7.dll: Windows 8+ synchronization and RNG entry points for Windows 7.
+ * dshw7.dll (plus dshkf.dll / dshpc.dll): Windows 8+ synchronization, RNG, and high-resolution time
+ * entry points for Windows 7.
  *
- * Binaries built by current Rust (librsvg inside libvips, pnpm's reflink module, ...)
- * import WaitOnAddress/WakeByAddress* from api-ms-win-core-synch-l1-2-0.dll and
- * ProcessPrng from bcryptprimitives.dll; Windows 7 has neither. PE imports are
- * renamed to dshw7.dll. Every export calls the real API when the running Windows has it,
- * so behavior on Windows 8+ is unchanged.
+ * Binaries built by current Rust (librsvg inside libvips, pnpm's reflink module, pydantic_core, ...)
+ * or modern MSVC (koffi-win32-ia32) import WaitOnAddress/WakeByAddress* from
+ * api-ms-win-core-synch-l1-2-0.dll, ProcessPrng from bcryptprimitives.dll, and/or
+ * GetSystemTimePreciseAsFileTime from kernel32.dll; Windows 7 lacks these entry points.
+ * PE imports are renamed to distinct per-module shim DLLs (`dshw7.dll`, `dshkf.dll`, `dshpc.dll`).
+ * Every export calls the real API when the running Windows has it, so behavior on Windows 8+ is unchanged.
  */
 #include <windows.h>
 
@@ -13,6 +15,7 @@ typedef BOOL(WINAPI *wait_on_address_fn)(volatile VOID *, PVOID, SIZE_T, DWORD);
 typedef VOID(WINAPI *wake_by_address_fn)(PVOID);
 typedef BOOL(WINAPI *process_prng_fn)(PBYTE, SIZE_T);
 typedef BOOLEAN(WINAPI *rtl_gen_random_fn)(PVOID, ULONG);
+typedef VOID(WINAPI *get_system_time_precise_fn)(LPFILETIME);
 
 static INIT_ONCE resolve_once = INIT_ONCE_STATIC_INIT;
 static wait_on_address_fn real_wait_on_address;
@@ -20,10 +23,15 @@ static wake_by_address_fn real_wake_by_address_single;
 static wake_by_address_fn real_wake_by_address_all;
 static process_prng_fn real_process_prng;
 static rtl_gen_random_fn rtl_gen_random;
+static get_system_time_precise_fn real_get_system_time_precise;
 
 static BOOL CALLBACK resolve(PINIT_ONCE once, PVOID parameter, PVOID *context) {
-  HMODULE synch, prng, advapi;
+  HMODULE synch, prng, advapi, kernel32;
   (void)once; (void)parameter; (void)context;
+  kernel32 = GetModuleHandleW(L"kernel32.dll");
+  if (kernel32 != NULL) {
+    real_get_system_time_precise = (get_system_time_precise_fn)GetProcAddress(kernel32, "GetSystemTimePreciseAsFileTime");
+  }
   /* Windows 8+ implements the synch-l1-2-0 address waits in KernelBase. */
   synch = GetModuleHandleW(L"kernelbase.dll");
   if (synch != NULL) {
@@ -129,6 +137,12 @@ BOOL WINAPI DshProcessPrng(PBYTE data, SIZE_T length) {
     length -= chunk;
   }
   return TRUE;
+}
+
+VOID WINAPI DshGetSystemTimePreciseAsFileTime(LPFILETIME time) {
+  ensure_resolved();
+  if (real_get_system_time_precise != NULL) real_get_system_time_precise(time);
+  else GetSystemTimeAsFileTime(time);
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {

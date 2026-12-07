@@ -78,6 +78,8 @@ const UPSTREAM_DESKTOP_WEBSERVER_PORT = 19387
 const DESKTOP_WEBSERVER_PORT = Number(process.env.DSH_DESKTOP_WEBSERVER_PORT ?? UPSTREAM_DESKTOP_WEBSERVER_PORT + 1)
 
 async function main(): Promise<void> {
+  const bootStartedAt = Date.now()
+  hostAppendLog('info', 'startup', [`boot-start platform=${process.platform} arch=${process.arch}`])
   const runtimeDir = process.argv[2] as string
   const projectDir = process.argv[3] as string
   process.env.DSH_BUNDLED_PRIMARY_RUNTIME = process.argv[4] ?? join(runtimeDir, '..', 'runtime', 'primary-runtime')
@@ -85,6 +87,7 @@ async function main(): Promise<void> {
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
+  hostAppendLog('info', 'startup', [`profile-loaded elapsedMs=${String(Date.now() - bootStartedAt)}`])
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
@@ -167,6 +170,7 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  hostAppendLog('info', 'startup', [`application-ready elapsedMs=${String(Date.now() - bootStartedAt)}`])
   // cordis 结构化日志落盘:exporter 只收 warn 及以上级别(数值越小越严重,default: 1 即 warn 起)。
   if (hostLogFile !== undefined) {
     ctx.logger.exporter({
@@ -185,11 +189,13 @@ async function main(): Promise<void> {
     source: process.argv[4] ?? join(runtimeDir, '..', 'runtime', 'primary-runtime'),
     root: join(resolveDshHome(), 'dsh-runtimes', 'dsh-primary-runtime'),
   })
+  hostAppendLog('info', 'startup', [`office-ready elapsedMs=${String(Date.now() - bootStartedAt)}`])
   installPlatformSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'platform-session', session })
   })
   const url = ctx.connection.authenticatedUrl(`http://127.0.0.1:${String(ctx.webServer.port)}`)
   if (process.connected) process.send?.({ type: 'ready', url, injections: ctx.webServer.collectIndexInjections() }, (error) => { if (error !== null) console.error(error) })
+  hostAppendLog('info', 'startup', [`ready-sent elapsedMs=${String(Date.now() - bootStartedAt)}`])
 }
 
 /** Upper bound of the startup diagnostic carried over IPC; the head holds the message and stack. */

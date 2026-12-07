@@ -1,7 +1,8 @@
 /** Materialize the repository-owned OA worker and its hash-locked Python dependencies. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { downloadPrimaryRuntimeAsset, unpackPrimaryRuntimeWheel } from '../../../scripts/primary-runtime/prepare.ts'
 import {
@@ -9,6 +10,8 @@ import {
   parsePrimaryRuntime,
   workspaceDependencyPaths,
 } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
+import { generateForwardDef, readPeStaticImports, renamePeImportDlls, type GeneratedForwardDef } from './pe-imports.ts'
+import { isWin7Target } from './win7-runtime.mjs'
 
 /** Locked downloadable Python wheel. */
 interface Wheel {
@@ -21,6 +24,132 @@ interface SidecarLock {
   readonly pythonPackages: Record<string, string>
   readonly wheels: readonly Wheel[]
   readonly targets: Record<string, readonly Wheel[]>
+}
+
+const APP_ROOT = resolve(import.meta.dirname, '..')
+const PYDANTIC_CORE_SHIM_DLLS = ['kernel32.dll', 'api-ms-win-core-synch-l1-2-0.dll', 'bcryptprimitives.dll'] as const
+const PYDANTIC_CORE_IMPLEMENTED_SYMBOLS: Readonly<Record<string, string>> = {
+  WaitOnAddress: 'DshWaitOnAddress',
+  WakeByAddressSingle: 'DshWakeByAddressSingle',
+  WakeByAddressAll: 'DshWakeByAddressAll',
+  ProcessPrng: 'DshProcessPrng',
+  GetSystemTimePreciseAsFileTime: 'DshGetSystemTimePreciseAsFileTime',
+}
+const UNSHIMMED_WIN8_FORWARDER = /=\s*(?:api-ms-win-core-synch-l1-2-0|bcryptprimitives)\./iu
+
+/** Planned Win7 `.def` exports and PE import DLL renames for OA sidecar `pydantic_core`. */
+export interface OaSidecarShimPlan {
+  readonly def: GeneratedForwardDef
+  readonly renames: Readonly<Record<string, string>>
+}
+
+/** Request passed to the Win7 shim compiler when materializing `dshpc.dll`. */
+export interface OaSidecarShimCompileRequest {
+  readonly name: 'dshpc'
+  readonly arch: 'x64' | 'ia32'
+  readonly defPath: string
+  readonly outDir: string
+}
+
+/**
+ * Inspect `pydantic_core` native extension PE imports and plan its Windows 7 `dshpc.dll` forwarder shim.
+ * @param pydBytes - Original `_pydantic_core.*.pyd` image bytes.
+ * @returns Generated `.def` table and DLL rename mapping to `dshpc.dll`.
+ */
+export function planOaSidecarPydanticCoreShim(pydBytes: Uint8Array): OaSidecarShimPlan {
+  const imports = readPeStaticImports(pydBytes)
+  const def = generateForwardDef({
+    imports,
+    library: 'dshpc',
+    dlls: PYDANTIC_CORE_SHIM_DLLS,
+    implemented: PYDANTIC_CORE_IMPLEMENTED_SYMBOLS,
+  })
+  if (UNSHIMMED_WIN8_FORWARDER.test(def.content)) {
+    throw new Error('OA sidecar: pydantic_core imports an unshimmed Windows 8+ API from synch or bcryptprimitives')
+  }
+  const renames = Object.fromEntries(PYDANTIC_CORE_SHIM_DLLS.map(dll => [dll, 'dshpc.dll']))
+  return { def, renames }
+}
+
+function defaultCompileOaSidecarShim(request: OaSidecarShimCompileRequest): void {
+  if (process.platform !== 'win32') {
+    throw new Error(`OA sidecar: compiling Win7 ${request.name}.dll requires a Windows build host`)
+  }
+  execFileSync('powershell.exe', [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    join(APP_ROOT, 'win7', 'scripts', 'build-shim.ps1'),
+    '-Name',
+    request.name,
+    '-Arch',
+    request.arch,
+    '-Def',
+    request.defPath,
+    '-OutDir',
+    request.outDir,
+  ], { stdio: 'inherit', windowsHide: true })
+}
+
+function applyWin7PydanticCoreShim(options: {
+  readonly target: 'win7-x64' | 'win7-ia32'
+  readonly packages: string
+  readonly lock: SidecarLock
+  readonly compileShim: (request: OaSidecarShimCompileRequest) => void
+}): string | undefined {
+  const pydanticCoreDir = join(options.packages, 'pydantic_core')
+  const requiresPydanticCore = Object.keys(options.lock.pythonPackages)
+    .some(name => name.toLowerCase().replace(/[-_.]+/gu, '-') === 'pydantic-core')
+  if (!requiresPydanticCore && !existsSync(pydanticCoreDir)) return undefined
+  if (!existsSync(pydanticCoreDir)) {
+    throw new Error(`OA sidecar: pydantic-core is locked but ${pydanticCoreDir} is missing`)
+  }
+  const pydMatches = readdirSync(pydanticCoreDir)
+    .filter(name => name.startsWith('_pydantic_core') && name.endsWith('.pyd'))
+    .sort()
+  if (pydMatches.length !== 1) {
+    throw new Error(`OA sidecar: expected 1 _pydantic_core.*.pyd under ${pydanticCoreDir}, found ${String(pydMatches.length)}`)
+  }
+  const pydPath = join(pydanticCoreDir, pydMatches[0]!)
+  const origBytes = readFileSync(pydPath)
+  const plan = planOaSidecarPydanticCoreShim(origBytes)
+  const tempDir = mkdtempSync(join(tmpdir(), `dsh-oa-win7-shim-${options.target}-`))
+  try {
+    const defPath = join(tempDir, 'dshpc.def')
+    writeFileSync(defPath, plan.def.content, 'ascii')
+    options.compileShim({
+      name: 'dshpc',
+      arch: options.target === 'win7-ia32' ? 'ia32' : 'x64',
+      defPath,
+      outDir: pydanticCoreDir,
+    })
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+  const dshpcDllPath = join(pydanticCoreDir, 'dshpc.dll')
+  if (!existsSync(dshpcDllPath)) {
+    throw new Error(`OA sidecar: compiled shim missing at ${dshpcDllPath}`)
+  }
+  const dllBytes = readFileSync(dshpcDllPath)
+  if (dllBytes.byteLength === 0) {
+    throw new Error(`OA sidecar: compiled shim is empty at ${dshpcDllPath}`)
+  }
+  const patched = renamePeImportDlls(origBytes, plan.renames)
+  writeFileSync(pydPath, patched.bytes)
+  const postImports = readPeStaticImports(patched.bytes)
+  const remainingUnshimmed = postImports.filter(entry =>
+    (PYDANTIC_CORE_SHIM_DLLS as readonly string[]).includes(entry.dll))
+  if (remainingUnshimmed.length > 0 || !postImports.some(entry => entry.dll === 'dshpc.dll')) {
+    throw new Error(`OA sidecar: Win7 PE import verification failed for ${pydPath}`)
+  }
+  return createHash('sha256')
+    .update(plan.def.content)
+    .update('\0')
+    .update(patched.bytes)
+    .update('\0')
+    .update(dllBytes)
+    .digest('hex')
 }
 
 function buildArtifact(name: string): boolean {
@@ -86,6 +215,7 @@ export async function prepareOaSidecar(options: {
   readonly payload: string
   readonly cache: string
   readonly source?: string
+  readonly compileShim?: (request: OaSidecarShimCompileRequest) => void
 }): Promise<void> {
   const source = options.source ?? resolve(import.meta.dirname, '../../../python/oa-sidecar')
   const lock = JSON.parse(readFileSync(join(source, 'runtime-lock.json'), 'utf8')) as SidecarLock
@@ -105,9 +235,20 @@ export async function prepareOaSidecar(options: {
   for (const wheel of [...lock.wheels, ...targetWheels]) {
     await unpackPrimaryRuntimeWheel(await downloadPrimaryRuntimeAsset(wheel.url, wheel.sha256, options.cache), packages)
   }
+  let win7ShimDigest: string | undefined
+  if (isWin7Target(options.target)) {
+    win7ShimDigest = applyWin7PydanticCoreShim({
+      target: options.target,
+      packages,
+      lock,
+      compileShim: options.compileShim ?? defaultCompileOaSidecarShim,
+    })
+  }
   const manifestFile = join(options.payload, 'runtime.json')
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as { payloadDigest: string }
-  manifest.payloadDigest = createHash('sha256').update(manifest.payloadDigest).update(oaSidecarPayloadDigest(source)).digest('hex')
+  const digest = createHash('sha256').update(manifest.payloadDigest).update(oaSidecarPayloadDigest(source))
+  if (win7ShimDigest !== undefined) digest.update(win7ShimDigest)
+  manifest.payloadDigest = digest.digest('hex')
   writeFileSync(manifestFile, `${JSON.stringify(manifest, undefined, 2)}\n`)
 }
 

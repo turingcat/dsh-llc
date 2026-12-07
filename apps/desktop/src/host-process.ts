@@ -181,6 +181,9 @@ export class DesktopHostProcess {
     private readonly onStderr?: (chunk: string) => void,
   ) {}
 
+  /** OS process identifier of the spawned Host child while active. */
+  get pid(): number | undefined { return this.child?.pid }
+
   /**
    * Start this child once and await its Web application URL.
    * @returns Ready facts supplied by the child after application startup.

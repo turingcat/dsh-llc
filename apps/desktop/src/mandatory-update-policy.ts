@@ -7,7 +7,18 @@ import { platformClientHeaders, type AccountClientMetadata } from '@deepseek-ai/
 export interface DesktopPolicyIdentity {
   readonly platform: 'win32' | 'darwin'
   readonly bundledDshVersion: string
-  readonly arch: 'x64' | 'arm64'
+  readonly arch: 'x64' | 'arm64' | 'ia32'
+}
+
+/**
+ * Validate whether the host platform and CPU architecture are supported by desktop policy checks.
+ * @param platform - Operating system identifier (`process.platform`).
+ * @param arch - CPU architecture identifier (`process.arch`).
+ * @returns Whether this OS/architecture pair can execute mandatory-update checks.
+ */
+export function isSupportedDesktopPolicyPlatform(platform: string, arch: string): boolean {
+  return (platform === 'win32' && (arch === 'x64' || arch === 'ia32'))
+    || (platform === 'darwin' && (arch === 'x64' || arch === 'arm64'))
 }
 
 /** Validated deployment choices; test authentication is explicitly enabled, never inferred from a redirect. */
@@ -151,7 +162,9 @@ export class DesktopMandatoryUpdatePolicy {
     private readonly random: () => number = Math.random,
   ) {
     if (valid(this.client().version) === null || valid(identity.bundledDshVersion) === null
-      || (identity.platform === 'win32' && identity.arch !== 'x64')) throw new Error('desktop policy: invalid installed client identity')
+      || !isSupportedDesktopPolicyPlatform(identity.platform, identity.arch)) {
+      throw new Error('desktop policy: invalid installed client identity')
+    }
   }
 
   /** Platform headers for one check; the calling UI's language and UTC offset are read now. */

@@ -137,6 +137,8 @@ describe('prepare-win7-overlay', () => {
       '@deepseek-ai/libreoffice-kit',
       'sherpa-onnx-node',
       'sherpa-onnx-win-ia32',
+      'koffi',
+      '@koromix/koffi-win32-ia32',
     ])
     for (const pin of ia32Pins) expect(pin.integrity).toMatch(/^sha512-/u)
   })
@@ -270,6 +272,21 @@ describe('prepare-win7-overlay', () => {
         { dllName: 'api-ms-win-core-path-l1-1-0.dll', symbols: ['PathCchRemoveBackslash', 'PathCchRemoveFileSpec'] },
       ]),
     )
+    mkdirSync(join(refIa32, '@koromix', 'koffi-win32-ia32', 'win32_ia32'), { recursive: true })
+    writeFileSync(
+      join(refIa32, '@koromix', 'koffi-win32-ia32', 'win32_ia32', 'koffi.node'),
+      buildSyntheticPe(false, [
+        { dllName: 'kernel32.dll', symbols: ['GetCurrentProcessId', 'GetSystemTimePreciseAsFileTime'] },
+        { dllName: 'advapi32.dll', symbols: ['SystemFunction036'] },
+      ]),
+    )
+    writeText(join(shimsDir, 'dshkf.dll'), 'dshkf-bytes')
+
+    const ia32Plan = planWin7ShimDefs('win7-ia32', refIa32)
+    expect(ia32Plan.dshkfRenames).toEqual({ 'kernel32.dll': 'dshkf.dll' })
+    expect(ia32Plan.dshkfDef?.content).toContain('LIBRARY dshkf')
+    expect(ia32Plan.dshkfDef?.content).toContain('GetSystemTimePreciseAsFileTime = DshGetSystemTimePreciseAsFileTime')
+    expect(ia32Plan.dshkfDef?.content).toContain('GetCurrentProcessId = kernel32.GetCurrentProcessId')
 
     const overlayIa32 = join(root, 'overlay-ia32')
     const manifestIa32 = buildWin7OverlayFromReference({
@@ -278,15 +295,41 @@ describe('prepare-win7-overlay', () => {
       outputDir: overlayIa32,
       ucrtSource,
       rgExePath: join(shimsDir, 'rg.exe'),
-      shimDlls: { dshw7: join(shimsDir, 'dshw7.dll'), dsho: join(shimsDir, 'dsho.dll') },
-      pins: { sharp: '0.35.3' },
+      shimDlls: {
+        dshw7: join(shimsDir, 'dshw7.dll'),
+        dsho: join(shimsDir, 'dsho.dll'),
+        dshkf: join(shimsDir, 'dshkf.dll'),
+      },
+      pins: { sharp: '0.35.3', koffi: '3.1.1' },
       helperSource: 'const rm = async () => {};\n',
     })
     expect(manifestIa32.entries.some(entry => entry.path.includes('dshlo.dll'))).toBe(false)
     expect(manifestIa32.entries.some(entry => entry.path === 'node_modules/sherpa-onnx-win-ia32/dsho.dll')).toBe(true)
+    expect(manifestIa32.entries.some(entry => entry.path === 'node_modules/@koromix/koffi-win32-ia32/win32_ia32/dshkf.dll')).toBe(true)
+    expect(manifestIa32.entries.some(entry => entry.path === 'node_modules/@koromix/koffi-win32-ia32/win32_ia32/koffi.node')).toBe(true)
     expect(manifestIa32.entries.some(entry => entry.path === 'node_modules/node-pty/prebuilds/win32-ia32/ucrtbase.dll')).toBe(true)
     expect(createHash('sha256').update(readFileSync(join(overlayIa32, 'files/sharp/dshw7.dll'))).digest('hex'))
       .toBe(manifestIa32.entries.find(entry => entry.path.endsWith('dshw7.dll'))?.sha256)
+
+    const runtimeIa32 = join(root, 'runtime-ia32')
+    mkdirSync(runtimeIa32, { recursive: true })
+    for (const rel of [
+      ['@vscode', 'ripgrep-win32-ia32', 'bin', 'rg.exe'],
+      ['@img', 'sharp-win32-ia32', 'lib', 'libvips-42.dll'],
+      ['@deepseek-ai', 'libreoffice-kit', 'lib', 'index.js'],
+      ['@deepseek-ai', 'libreoffice-kit', 'lib', 'cli.js'],
+      ['sherpa-onnx-win-ia32', 'onnxruntime.dll'],
+      ['@koromix', 'koffi-win32-ia32', 'win32_ia32', 'koffi.node'],
+    ] as const) {
+      const dst = join(runtimeIa32, 'node_modules', ...rel)
+      mkdirSync(dirname(dst), { recursive: true })
+      writeFileSync(dst, readFileSync(join(refIa32, ...rel)))
+    }
+    const appliedIa32 = applyRuntimeOverlay(overlayIa32, runtimeIa32)
+    expect(appliedIa32).toContain('node_modules/@koromix/koffi-win32-ia32/win32_ia32/dshkf.dll')
+    expect([...new Set(readPeStaticImports(
+      readFileSync(join(runtimeIa32, 'node_modules', '@koromix', 'koffi-win32-ia32', 'win32_ia32', 'koffi.node')),
+    ).map(imp => imp.dll))]).toEqual(['dshkf.dll', 'advapi32.dll'])
   })
 
   it('extracts tarballs with @ in filenames via a relative stage file and removes staging dir', () => {

@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
-import { win7HostEnvironment } from '../src/win7-environment.ts'
+import { afterEach, expect, it, vi } from 'vitest'
+import { configureWin7ElectronApp, win7HostEnvironment } from '../src/win7-environment.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -28,4 +28,18 @@ it('fails early when the Windows 7 PowerShell runtime is absent', () => {
   const root = mkdtempSync(join(tmpdir(), 'heybuddy-win7-missing-'))
   roots.push(root)
   expect(() => win7HostEnvironment({}, root, 'win32', '6.1.7601')).toThrow(/bundled PowerShell/u)
+})
+
+it('disables hardware acceleration on pre-Windows 8 kernels unless opted out', () => {
+  const disable = vi.fn()
+  expect(configureWin7ElectronApp({ disableHardwareAcceleration: disable }, 'win32', '6.1.7601', {})).toBe(true)
+  expect(disable).toHaveBeenCalledTimes(1)
+
+  disable.mockClear()
+  expect(configureWin7ElectronApp({ disableHardwareAcceleration: disable }, 'win32', '6.1.7601', {
+    DSH_DESKTOP_WIN7_HARDWARE_ACCELERATION: '1',
+  })).toBe(false)
+  expect(configureWin7ElectronApp({ disableHardwareAcceleration: disable }, 'win32', '10.0.19045', {})).toBe(false)
+  expect(configureWin7ElectronApp({ disableHardwareAcceleration: disable }, 'darwin', '6.1.7601', {})).toBe(false)
+  expect(disable).not.toHaveBeenCalled()
 })

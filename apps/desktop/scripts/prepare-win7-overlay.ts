@@ -46,6 +46,8 @@ export interface Win7ShimPlan {
   readonly dshoRenames: Readonly<Record<string, string>>
   readonly dshloDef?: GeneratedForwardDef
   readonly dshloRenames?: Readonly<Record<string, string>>
+  readonly dshkfDef?: GeneratedForwardDef
+  readonly dshkfRenames?: Readonly<Record<string, string>>
 }
 
 /** One entry written into `manifest.json` inside a prepared Win7 runtime overlay. */
@@ -74,6 +76,7 @@ export interface BuildWin7OverlayOptions {
     readonly dshw7: string
     readonly dsho: string
     readonly dshlo?: string
+    readonly dshkf?: string
   }
   readonly pins: Readonly<Record<string, string>>
   readonly helperSource?: string
@@ -112,6 +115,7 @@ function overlayPackageNames(target: Win7Target): readonly string[] {
     ...(target === 'win7-x64' ? ['@deepseek-ai/libreoffice-kit-win32-x64'] : []),
     'sherpa-onnx-node',
     `sherpa-onnx-win-${arch}`,
+    ...(target === 'win7-ia32' ? ['koffi', '@koromix/koffi-win32-ia32'] : []),
   ]
 }
 
@@ -187,7 +191,7 @@ export function patchLibreOfficeKitRmSource(source: string, helperSource?: strin
  * Inspect reference PE binaries to build forwarder `.def` tables and DLL rename maps for Win7 shims.
  * @param target - Windows 7 architecture target (`win7-x64` or `win7-ia32`).
  * @param referenceNodeModules - Extracted reference `node_modules` directory.
- * @returns Generated `.def` specs and DLL rename dictionaries for `dsho` and (on `x64`) `dshlo`.
+ * @returns Generated `.def` specs and DLL rename dictionaries for `dsho`, `dshlo` (`x64`), and `dshkf` (`ia32`).
  */
 export function planWin7ShimDefs(target: Win7Target, referenceNodeModules: string): Win7ShimPlan {
   const arch = targetArch(target)
@@ -213,7 +217,21 @@ export function planWin7ShimDefs(target: Win7Target, referenceNodeModules: strin
   const dshoRenames = Object.fromEntries(dshoDlls.map(dll => [dll, 'dsho.dll']))
 
   if (target !== 'win7-x64') {
-    return { dshoDef, dshoRenames }
+    const koffiPath = join(referenceNodeModules, '@koromix', 'koffi-win32-ia32', 'win32_ia32', 'koffi.node')
+    if (!existsSync(koffiPath)) {
+      throw new Error(`win7 overlay: reference Koffi addon missing at ${koffiPath}`)
+    }
+    const koffiImports = readPeStaticImports(readFileSync(koffiPath))
+    const dshkfDef = generateForwardDef({
+      imports: koffiImports,
+      library: 'dshkf',
+      dlls: ['kernel32.dll'],
+      implemented: {
+        GetSystemTimePreciseAsFileTime: 'DshGetSystemTimePreciseAsFileTime',
+      },
+    })
+    const dshkfRenames = { 'kernel32.dll': 'dshkf.dll' }
+    return { dshoDef, dshoRenames, dshkfDef, dshkfRenames }
   }
 
   const kitExePath = join(referenceNodeModules, '@deepseek-ai', 'libreoffice-kit-win32-x64', 'bin', 'libreoffice-kit.exe')
@@ -366,6 +384,30 @@ export function buildWin7OverlayFromReference(options: BuildWin7OverlayOptions):
     sha256Hex(origOrtBytes),
   )
   stageFile(shimDlls.dsho, 'files/sherpa-onnx/dsho.dll', `node_modules/sherpa-onnx-win-${arch}/dsho.dll`)
+
+  // 5b. koffi win32_ia32 import rewrite + dshkf.dll (win7-ia32 imports GetSystemTimePreciseAsFileTime).
+  if (target === 'win7-ia32') {
+    if (shimDlls.dshkf === undefined || shimPlan.dshkfRenames === undefined) {
+      throw new Error('win7 overlay: win7-ia32 requires dshkf.dll and dshkf rename plan')
+    }
+    const refKoffi = verifyRegularFile(
+      join(referenceNodeModules, '@koromix', 'koffi-win32-ia32', 'win32_ia32', 'koffi.node'),
+      'reference koffi.node',
+    )
+    const origKoffiBytes = readFileSync(refKoffi)
+    const patchedKoffi = renamePeImportDlls(origKoffiBytes, shimPlan.dshkfRenames)
+    stageBytes(
+      'files/koffi/koffi.node',
+      patchedKoffi.bytes,
+      'node_modules/@koromix/koffi-win32-ia32/win32_ia32/koffi.node',
+      sha256Hex(origKoffiBytes),
+    )
+    stageFile(
+      shimDlls.dshkf,
+      'files/koffi/dshkf.dll',
+      'node_modules/@koromix/koffi-win32-ia32/win32_ia32/dshkf.dll',
+    )
+  }
 
   // 6. App-local Universal CRT DLLs copied into native addon directories missing Win10 API sets on Win7.
   const ucrtFiles = collectWin7UcrtFiles(ucrtSource)
@@ -555,6 +597,7 @@ export async function prepareWin7Overlay(options: PrepareWin7OverlayOptions): Pr
     ])
 
     let dshloDllPath: string | undefined
+    let dshkfDllPath: string | undefined
     if (options.target === 'win7-x64') {
       if (shimPlan.dshloDef === undefined) {
         throw new Error('win7 overlay: missing dshlo def plan for win7-x64')
@@ -572,6 +615,23 @@ export async function prepareWin7Overlay(options: PrepareWin7OverlayOptions): Pr
         shimsDir,
       ])
       dshloDllPath = join(shimsDir, 'dshlo.dll')
+    } else {
+      if (shimPlan.dshkfDef === undefined) {
+        throw new Error('win7 overlay: missing dshkf def plan for win7-ia32')
+      }
+      const dshkfDefPath = join(defsDir, 'dshkf.def')
+      writeFileSync(dshkfDefPath, shimPlan.dshkfDef.content, 'ascii')
+      runPowerShellScript(join(WIN7_ROOT, 'scripts', 'build-shim.ps1'), [
+        '-Name',
+        'dshkf',
+        '-Arch',
+        'ia32',
+        '-Def',
+        dshkfDefPath,
+        '-OutDir',
+        shimsDir,
+      ])
+      dshkfDllPath = join(shimsDir, 'dshkf.dll')
     }
 
     const pinVersions = Object.fromEntries(pins.map(pin => [pin.name, pin.version]))
@@ -585,6 +645,7 @@ export async function prepareWin7Overlay(options: PrepareWin7OverlayOptions): Pr
         dshw7: join(shimsDir, 'dshw7.dll'),
         dsho: join(shimsDir, 'dsho.dll'),
         ...(dshloDllPath === undefined ? {} : { dshlo: dshloDllPath }),
+        ...(dshkfDllPath === undefined ? {} : { dshkf: dshkfDllPath }),
       },
       pins: pinVersions,
     })

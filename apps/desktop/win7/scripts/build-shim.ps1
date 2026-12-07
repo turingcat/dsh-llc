@@ -1,7 +1,7 @@
-<# Compile a Win7 compatibility shim DLL (`dshw7`, `dshlo`, or `dsho`) for `x64` or `ia32`. #>
+<# Compile a Win7 compatibility shim DLL (`dshw7`, `dshlo`, `dsho`, `dshkf`, or `dshpc`) for `x64` or `ia32`. #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('dshw7', 'dshlo', 'dsho')][string]$Name,
+    [Parameter(Mandatory = $true)][ValidateSet('dshw7', 'dshlo', 'dsho', 'dshkf', 'dshpc')][string]$Name,
     [Parameter(Mandatory = $true)][ValidateSet('x64', 'ia32')][string]$Arch,
     [Parameter(Mandatory = $true)][string]$Def,
     [Parameter(Mandatory = $true)][string]$OutDir
@@ -9,7 +9,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $win7Root = Split-Path $PSScriptRoot -Parent
-$source = Join-Path (Join-Path $win7Root 'shim') "$Name.c"
+$sourceName = if ($Name -in @('dshkf', 'dshpc')) { 'dshw7' } else { $Name }
+$source = Join-Path (Join-Path $win7Root 'shim') "$sourceName.c"
 $defFull = [IO.Path]::GetFullPath($Def)
 $outFull = [IO.Path]::GetFullPath($OutDir)
 if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Win7 shim source missing: $source" }
@@ -46,7 +47,7 @@ try {
     ), $cmdEncoding)
     & $env:ComSpec /d /c $compileCmd
     if ($LASTEXITCODE -ne 0) {
-        throw "Failed to compile $Name.c for $Arch."
+        throw "Failed to compile $sourceName.c ($Name) for $Arch."
     }
 
     $linkDef = Join-Path $workDir "$Name.link.def"

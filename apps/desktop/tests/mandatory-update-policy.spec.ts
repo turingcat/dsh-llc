@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountClientMetadata } from '@deepseek-ai/dsh-deepseek-account/types'
-import { DesktopMandatoryUpdatePolicy, desktopPolicyPage, resolveDesktopPolicyConfig, type DesktopPolicyState } from '../src/mandatory-update-policy.ts'
+import { DesktopMandatoryUpdatePolicy, desktopPolicyPage, isSupportedDesktopPolicyPlatform, resolveDesktopPolicyConfig, type DesktopPolicyState } from '../src/mandatory-update-policy.ts'
 
 const identity = { platform: 'win32', arch: 'x64', bundledDshVersion: '0.1.5-rc.1' } as const
 const client: AccountClientMetadata = { version: '1.2.3', locale: 'zh-CN', timezoneOffsetSeconds: 28_800 }
@@ -53,6 +53,44 @@ describe('mandatory update policy', () => {
     request.mockResolvedValueOnce(Response.json({ error: { code: 'UNAUTHENTICATED' } }, { status: 401 }))
     expect(await policy.check('launch')).toMatchObject({ error: 'unavailable' })
   })
+  it('supports win32 ia32/x64 and darwin x64/arm64 identities and rejects unsupported combinations', async () => {
+    expect(isSupportedDesktopPolicyPlatform('win32', 'x64')).toBe(true)
+    expect(isSupportedDesktopPolicyPlatform('win32', 'ia32')).toBe(true)
+    expect(isSupportedDesktopPolicyPlatform('darwin', 'x64')).toBe(true)
+    expect(isSupportedDesktopPolicyPlatform('darwin', 'arm64')).toBe(true)
+    expect(isSupportedDesktopPolicyPlatform('win32', 'arm64')).toBe(false)
+    expect(isSupportedDesktopPolicyPlatform('darwin', 'ia32')).toBe(false)
+    expect(isSupportedDesktopPolicyPlatform('linux', 'x64')).toBe(false)
+
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(clear))
+    const config = resolveDesktopPolicyConfig(deployment)!
+    const ia32Policy = new DesktopMandatoryUpdatePolicy(
+      config,
+      { platform: 'win32', arch: 'ia32', bundledDshVersion: '0.1.5-rc.1' },
+      vi.fn(),
+      request,
+      () => client,
+    )
+    instances.push(ia32Policy)
+    await expect(ia32Policy.check('launch')).resolves.toEqual({ blocking: false, checking: false })
+    expect(request.mock.calls[0]![1]).toMatchObject({
+      headers: { 'x-client-platform': 'desktop-win', 'x-client-arch': 'ia32' },
+    })
+
+    for (const invalid of [
+      { platform: 'win32', arch: 'arm64' },
+      { platform: 'darwin', arch: 'ia32' },
+    ] as const) {
+      expect(() => new DesktopMandatoryUpdatePolicy(
+        config,
+        { ...invalid, bundledDshVersion: '0.1.5-rc.1' },
+        vi.fn(),
+        request,
+        () => client,
+      )).toThrow('desktop policy: invalid installed client identity')
+    }
+  })
+
   it('sends an anonymous independent request with installed release headers and fixed Nightly', async () => {
     const { policy, request } = fixture()
     await expect(policy.check('launch')).resolves.toEqual({ blocking: false, checking: false })

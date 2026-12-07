@@ -152,6 +152,7 @@ const harness = await vi.hoisted(async () => {
   }
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
+    disableHardwareAcceleration: vi.fn(),
     name: 'Desktop test',
     whenReady: () => Promise.resolve(),
     getLocale: (): string => 'en-US',
@@ -2190,6 +2191,57 @@ describe('desktop main startup', () => {
     expect(host.stop).toHaveBeenCalledTimes(1)
     expect(window.urls).toEqual(['dsh-app://app/'])
     expect(harness.windows).toHaveLength(1)
+  })
+
+  it('allows win32 ia32 embedded policy launch, logs startup milestones, and rejects unsupported platforms', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'ia32', resourcesPath: 'desktop-test-resources' })
+    harness.embeddedPolicy = {
+      origin: 'https://policy.example.com',
+      allowedPageOrigins: ['https://downloads.example.com'],
+      authentication: 'feishu-test',
+      allowedAuthOrigins: ['https://login.example.com'],
+    }
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
+    await vi.waitFor(() => { expect(harness.windows[0]!.show).toHaveBeenCalledTimes(1) })
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    const mainLogPath = join(harness.app.getPath('userData'), 'logs', 'main.jsonl')
+    const events = readFileSync(mainLogPath, 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => (JSON.parse(line) as { message: string }).message)
+    expect(events).toEqual(expect.arrayContaining([
+      '应用进程启动',
+      'startup: main-ready',
+      'startup: navigate-main-start',
+      'startup: navigate-main-done',
+      'startup: backend-prepare-start',
+      'startup: backend-prepare-done',
+      'startup: host-start',
+      'startup: host-ready',
+      'startup: welcome-connected',
+      'startup: initial-window-decision',
+      'startup: initial-window-shown',
+    ]))
+    expect(readFileSync(mainLogPath, 'utf8')).not.toContain('token=test')
+
+    for (const [platform, arch] of [['linux', 'x64'], ['win32', 'arm64'], ['darwin', 'ia32']] as const) {
+      vi.resetModules()
+      harness.reset()
+      harness.embeddedPolicy = {
+        origin: 'https://policy.example.com',
+        allowedPageOrigins: ['https://downloads.example.com'],
+      }
+      vi.stubGlobal('process', { ...process, platform, arch, resourcesPath: 'desktop-test-resources' })
+      await import('../src/main.ts')
+      await harness.dialogShown.promise
+      const options = harness.dialog.showMessageBox.mock.calls.at(-1)![0] as MessageBoxOptions
+      expect(options.detail).toContain('desktop policy: unsupported platform')
+    }
   })
 })
 

@@ -36,3 +36,25 @@ export function win7HostEnvironment(
   const current = environment[key]
   return { ...environment, [key]: current === undefined || current === '' ? pwsh : `${pwsh};${current}` }
 }
+
+/**
+ * Disable Chromium GPU hardware acceleration on pre-Windows 8 kernels unless explicitly opted in.
+ * Legacy VM display drivers can stall or render blank windows during ANGLE/D3D11 initialization.
+ * Must be called before Electron's `app.whenReady()` settles.
+ * @param application - Electron `app` handle.
+ * @param platform - Running operating system platform.
+ * @param osRelease - Running OS kernel version string.
+ * @param env - Process environment allowing `DSH_DESKTOP_WIN7_HARDWARE_ACCELERATION=1` opt-in.
+ * @returns Whether hardware acceleration was disabled.
+ */
+export function configureWin7ElectronApp(
+  application: { disableHardwareAcceleration?: () => void },
+  platform: NodeJS.Platform = process.platform,
+  osRelease: string = release(),
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (platform !== 'win32' || !isPreWindows8(osRelease)) return false
+  if (env.DSH_DESKTOP_WIN7_HARDWARE_ACCELERATION === '1') return false
+  application.disableHardwareAcceleration?.()
+  return true
+}

@@ -3,6 +3,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
 import { readFile, writeFile } from 'node:fs/promises'
+import { release } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -25,7 +26,7 @@ import {
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
-import { win7HostEnvironment } from './win7-environment.ts'
+import { configureWin7ElectronApp, win7HostEnvironment } from './win7-environment.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopDirectoryPicker, installDesktopSaveFilePicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
@@ -54,7 +55,7 @@ import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './upd
 import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
 import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
-import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
+import { DesktopMandatoryUpdatePolicy, isSupportedDesktopPolicyPlatform, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
 import { desktopClientMetadata, desktopClientVersion } from './client-metadata.ts'
 import { DesktopMandatoryUpdateWindow } from './mandatory-update-window.ts'
 import { DesktopPolicyTestAuth } from './policy-test-auth.ts'
@@ -94,6 +95,7 @@ let backendReady = false
 let configuredBuiltinBundles: readonly string[] = []
 /** Error-level console output of the primary window, attached to crash reports. */
 const rendererConsole = new RendererConsoleTail()
+const hardwareAccelerationDisabled = configureWin7ElectronApp(app)
 
 // Platform-conventional logs directory (macOS ~/Library/Logs/<name>, otherwise under userData);
 // set before ready so the first fatal report already resolves under it.
@@ -107,13 +109,13 @@ function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
 // 受限环境(如缺少 userData 路径)下静默降级为仅控制台输出。
 try {
   const desktopLogger = DesktopLogger.initialize(join(app.getPath('userData'), 'logs'), app.getVersion())
-  installDesktopGlobalErrorHandlers(desktopLogger)
   desktopLogger.record('info', 'main', '应用进程启动', {
     detail: {
-      version: app.getVersion(), platform: process.platform, arch: process.arch, packaged: app.isPackaged,
-      electron: process.versions.electron, node: process.versions.node,
+      version: app.getVersion(), platform: process.platform, arch: process.arch, osRelease: release(), packaged: app.isPackaged,
+      electron: process.versions.electron, node: process.versions.node, hardwareAccelerationDisabled,
     },
   })
+  installDesktopGlobalErrorHandlers(desktopLogger)
 } catch { /* 降级:仅控制台 */ }
 
 /** Quit without the task confirmation; the caller has already decided the application must stop. */
@@ -340,6 +342,10 @@ async function main(): Promise<void> {
     desktopLogger.prune()
     importDesktopInstallerLogs(desktopLogger.directory)
   }
+  const recordStartup = (phase: string, detail?: Record<string, unknown>, level: 'info' | 'warn' = 'info'): void => {
+    DesktopLogger.instance?.record(level, 'main', phase, detail === undefined ? {} : { detail })
+  }
+  recordStartup('startup: main-ready')
   let uploadSettings: DesktopLogUploadSettings | undefined
   if (desktopLogger !== undefined) {
     try {
@@ -542,17 +548,23 @@ async function main(): Promise<void> {
       (chunk: string) => { hostLogger?.hostStderrChunk(chunk) })
     return {
       start: async () => {
-        const ready = await host.start()
+        const hostStart = Date.now()
+        const readyPromise = host.start()
+        recordStartup('startup: host-start', host.pid === undefined ? undefined : { pid: host.pid })
+        const ready = await readyPromise
+        recordStartup('startup: host-ready', { elapsedMs: Date.now() - hostStart })
         hostCookie = await authenticateWebHost(ready.url)
         hostUrl = ready.url
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
         injections = ready.injections
+        const welcomeStart = Date.now()
         welcomeBackend = await connectDesktopWelcome(
           ready.url,
           (input, init) => net.fetch(input, init),
           async () => (await session.defaultSession.cookies.get({ url: ready.url })).map(cookie => `${cookie.name}=${cookie.value}`).join('; '),
           { authNamespace: extensions.authNamespace },
         )
+        recordStartup('startup: welcome-connected', { elapsedMs: Date.now() - welcomeStart })
         analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
@@ -674,9 +686,15 @@ async function main(): Promise<void> {
 
   const reconcileBackend = (): Promise<void> => {
     startup ??= (async () => {
+      const navStart = Date.now()
+      recordStartup('startup: navigate-main-start')
       await navigateMain(applicationUrl)
+      recordStartup('startup: navigate-main-done', { elapsedMs: Date.now() - navStart })
       await backend.start(async () => {
+        const prepareStart = Date.now()
+        recordStartup('startup: backend-prepare-start')
         await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
+        recordStartup('startup: backend-prepare-done', { elapsedMs: Date.now() - prepareStart })
       })
       if (backend.host !== undefined) await openInitialWindow()
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
@@ -1301,6 +1319,9 @@ async function main(): Promise<void> {
     window.webContents.on('preload-error', (_event, _path, error) => {
       if (!quitting && !window.isDestroyed()) reportFatal(error, 'renderer')
     })
+    window.webContents.once('dom-ready', () => { recordStartup('startup: main-dom-ready') })
+    window.webContents.once('did-finish-load', () => { recordStartup('startup: main-did-finish-load') })
+    window.webContents.on('unresponsive', () => { recordStartup('main renderer unresponsive', undefined, 'warn') })
     window.webContents.on('render-process-gone', (_event, details) => {
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
@@ -1375,13 +1396,16 @@ async function main(): Promise<void> {
     locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
     windowsLanguage = locale.id
     refreshApplicationMenu()
-    if (!enteredWorkspace && needsWelcome({ loggedIn: state.loggedIn, authConfigured })) {
+    const target = !enteredWorkspace && needsWelcome({ loggedIn: state.loggedIn, authConfigured }) ? 'welcome' : 'workspace'
+    recordStartup('startup: initial-window-decision', { target, loggedIn: state.loggedIn })
+    if (target === 'welcome') {
       // A later login must retain its own activation policy instead of replaying startup focus.
       raiseAfterUpdate = false
       await showWelcome()
     } else {
       await enterWorkspace()
     }
+    recordStartup('startup: initial-window-shown', { target })
   }
   focusPrimaryWindow = () => {
     if (quitting) return
@@ -1467,10 +1491,12 @@ async function main(): Promise<void> {
         () => mandatoryUI?.confirmationWindow ?? currentDialogWindow(),
         (event) => { console.info(`desktop policy authentication: ${event}`); updateJournal?.action(`policy-login-${event}`) })
     }
-    if (!['win32', 'darwin'].includes(process.platform) || !['x64', 'arm64'].includes(process.arch)) throw new Error('desktop policy: unsupported platform')
+    if (!isSupportedDesktopPolicyPlatform(process.platform, process.arch)) {
+      throw new Error('desktop policy: unsupported platform')
+    }
     let wasBlocking = false
     mandatoryPolicy = new DesktopMandatoryUpdatePolicy(policyConfig, {
-      platform: process.platform as 'win32' | 'darwin', arch: process.arch as 'x64' | 'arm64',
+      platform: process.platform as 'win32' | 'darwin', arch: process.arch as 'x64' | 'arm64' | 'ia32',
       bundledDshVersion: app.isPackaged ? readDesktopRuntime(resources.dsh).release.version : app.getVersion(),
     }, (state) => {
       if (state.error !== 'authentication-required') policyAuthenticationQueued = false
