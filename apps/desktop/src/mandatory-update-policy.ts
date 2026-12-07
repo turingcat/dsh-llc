@@ -5,7 +5,7 @@ import { platformClientHeaders, type AccountClientMetadata } from '@deepseek-ai/
 
 /** Installed release identity; no field is supplied by a renderer. */
 export interface DesktopPolicyIdentity {
-  readonly platform: 'win32' | 'darwin'
+  readonly platform: 'win32' | 'darwin' | 'linux'
   readonly bundledDshVersion: string
   readonly arch: 'x64' | 'arm64' | 'ia32'
 }
@@ -19,6 +19,7 @@ export interface DesktopPolicyIdentity {
 export function isSupportedDesktopPolicyPlatform(platform: string, arch: string): boolean {
   return (platform === 'win32' && (arch === 'x64' || arch === 'ia32'))
     || (platform === 'darwin' && (arch === 'x64' || arch === 'arm64'))
+    || (platform === 'linux' && (arch === 'x64' || arch === 'arm64'))
 }
 
 /** Validated deployment choices; test authentication is explicitly enabled, never inferred from a redirect. */
@@ -169,8 +170,11 @@ export class DesktopMandatoryUpdatePolicy {
 
   /** Platform headers for one check; the calling UI's language and UTC offset are read now. */
   private requestHeaders(): Record<string, string> {
+    const clientHeaders = this.identity.platform === 'linux'
+      ? { ...platformClientHeaders(null, this.client()), 'x-client-platform': 'desktop-linux' }
+      : platformClientHeaders(this.identity.platform, this.client())
     return {
-      ...platformClientHeaders(this.identity.platform, this.client()),
+      ...clientHeaders,
       'x-client-arch': this.identity.arch, 'x-client-update-channel': 'nightly',
       'x-client-bundled-dsh-version': this.identity.bundledDshVersion,
     }

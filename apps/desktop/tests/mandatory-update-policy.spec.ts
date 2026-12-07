@@ -53,16 +53,19 @@ describe('mandatory update policy', () => {
     request.mockResolvedValueOnce(Response.json({ error: { code: 'UNAUTHENTICATED' } }, { status: 401 }))
     expect(await policy.check('launch')).toMatchObject({ error: 'unavailable' })
   })
-  it('supports win32 ia32/x64 and darwin x64/arm64 identities and rejects unsupported combinations', async () => {
+  it('supports win32 ia32/x64, darwin x64/arm64, and linux x64/arm64 identities and rejects unsupported combinations', async () => {
     expect(isSupportedDesktopPolicyPlatform('win32', 'x64')).toBe(true)
     expect(isSupportedDesktopPolicyPlatform('win32', 'ia32')).toBe(true)
     expect(isSupportedDesktopPolicyPlatform('darwin', 'x64')).toBe(true)
     expect(isSupportedDesktopPolicyPlatform('darwin', 'arm64')).toBe(true)
+    expect(isSupportedDesktopPolicyPlatform('linux', 'x64')).toBe(true)
+    expect(isSupportedDesktopPolicyPlatform('linux', 'arm64')).toBe(true)
     expect(isSupportedDesktopPolicyPlatform('win32', 'arm64')).toBe(false)
     expect(isSupportedDesktopPolicyPlatform('darwin', 'ia32')).toBe(false)
-    expect(isSupportedDesktopPolicyPlatform('linux', 'x64')).toBe(false)
+    expect(isSupportedDesktopPolicyPlatform('linux', 'ia32')).toBe(false)
+    expect(isSupportedDesktopPolicyPlatform('freebsd', 'x64')).toBe(false)
 
-    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(clear))
+    const request = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(Response.json(clear)))
     const config = resolveDesktopPolicyConfig(deployment)!
     const ia32Policy = new DesktopMandatoryUpdatePolicy(
       config,
@@ -77,9 +80,34 @@ describe('mandatory update policy', () => {
       headers: { 'x-client-platform': 'desktop-win', 'x-client-arch': 'ia32' },
     })
 
+    for (const linuxArch of ['x64', 'arm64'] as const) {
+      const linuxPolicy = new DesktopMandatoryUpdatePolicy(
+        config,
+        { platform: 'linux', arch: linuxArch, bundledDshVersion: '0.1.5-rc.1' },
+        vi.fn(),
+        request,
+        () => client,
+      )
+      instances.push(linuxPolicy)
+      await expect(linuxPolicy.check('launch')).resolves.toEqual({ blocking: false, checking: false })
+      expect(request.mock.calls.at(-1)![1]).toMatchObject({
+        headers: {
+          'x-client-bundle-id': '',
+          'x-client-platform': 'desktop-linux',
+          'x-client-version': '1.2.3',
+          'x-client-locale': 'zh_CN',
+          'x-client-timezone-offset': '28800',
+          'x-client-arch': linuxArch,
+          'x-client-update-channel': 'nightly',
+          'x-client-bundled-dsh-version': '0.1.5-rc.1',
+        },
+      })
+    }
+
     for (const invalid of [
       { platform: 'win32', arch: 'arm64' },
       { platform: 'darwin', arch: 'ia32' },
+      { platform: 'linux', arch: 'ia32' },
     ] as const) {
       expect(() => new DesktopMandatoryUpdatePolicy(
         config,

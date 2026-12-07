@@ -2193,7 +2193,7 @@ describe('desktop main startup', () => {
     expect(harness.windows).toHaveLength(1)
   })
 
-  it('allows win32 ia32 embedded policy launch, logs startup milestones, and rejects unsupported platforms', async () => {
+  it('allows win32 ia32 and linux x64/arm64 embedded policy launches, logs startup milestones, and rejects unsupported platforms', async () => {
     vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'ia32', resourcesPath: 'desktop-test-resources' })
     harness.embeddedPolicy = {
       origin: 'https://policy.example.com',
@@ -2229,7 +2229,27 @@ describe('desktop main startup', () => {
     ]))
     expect(readFileSync(mainLogPath, 'utf8')).not.toContain('token=test')
 
-    for (const [platform, arch] of [['linux', 'x64'], ['win32', 'arm64'], ['darwin', 'ia32']] as const) {
+    for (const [platform, arch] of [['linux', 'x64'], ['linux', 'arm64']] as const) {
+      vi.resetModules()
+      harness.reset()
+      harness.embeddedPolicy = {
+        origin: 'https://policy.example.com',
+        allowedPageOrigins: ['https://downloads.example.com'],
+        authentication: 'feishu-test',
+        allowedAuthOrigins: ['https://login.example.com'],
+      }
+      vi.stubGlobal('process', { ...process, platform, arch, resourcesPath: 'desktop-test-resources' })
+      await import('../src/main.ts')
+      await harness.preparing.promise
+      harness.prepared.resolve()
+      await harness.hostStarted.promise
+      harness.hosts[0]!.ready.resolve()
+      await harness.navigated.promise
+      await vi.waitFor(() => { expect(harness.windows[0]!.show).toHaveBeenCalledTimes(1) })
+      expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    }
+
+    for (const [platform, arch] of [['linux', 'ia32'], ['freebsd', 'x64'], ['win32', 'arm64'], ['darwin', 'ia32']] as const) {
       vi.resetModules()
       harness.reset()
       harness.embeddedPolicy = {
