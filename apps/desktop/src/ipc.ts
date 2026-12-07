@@ -84,6 +84,8 @@ export interface DesktopAttentionRequest {
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   readonly protocolVersion: 1
+  /** Runtime packaged application version from Electron `app.getVersion()`. */
+  readonly appVersion?: string
   readonly browser: DesktopBrowserBridge
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi

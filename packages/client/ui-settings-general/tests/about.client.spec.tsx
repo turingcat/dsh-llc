@@ -44,7 +44,7 @@ function translator(dictionary: Record<string, string>): SeatT {
   }) as SeatT
 }
 
-afterEach(() => { cleanup(); vi.unstubAllEnvs() })
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 describe('About row', () => {
   it('renders the labels and records one open request per click', () => {
@@ -152,6 +152,18 @@ describe('About dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View release notes' }))
     expect(screen.getByText('V1.0.9')).toBeTruthy()
     expect(screen.queryByText('Current')).toBeNull()
+  })
+
+  it('prefers the Desktop shell runtime appVersion over the build-time DSH_CLIENT_VERSION', () => {
+    setChangelog(changelogEntry('1.1.0-rc.1'), changelogEntry('0.2.0-rc.3'))
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.0-rc.3')
+    vi.stubGlobal('dshDesktop', { protocolVersion: 1, appVersion: '1.1.0-rc.1' })
+    mountDialog(zh, notes => notes.zh)
+    expect(screen.getByText('当前版本：1.1.0-rc.1')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '查看更新内容' }))
+    const badges = screen.getAllByText('当前')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]?.closest('li')?.textContent).toContain('V1.1.0-rc.1')
   })
 })
 

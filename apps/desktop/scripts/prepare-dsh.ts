@@ -34,6 +34,8 @@ import { desktopRuntimeFileExclusion } from './runtime-file-policy.ts'
 import { resolveMacOSCodeSigningEnvironment } from './macos-self-signed.mjs'
 import { selectOfficeEngine } from '../../../scripts/libreoffice-packages.mjs'
 import { applyRuntimeOverlay, pinRuntimeOverlayVersions } from './runtime-overlay.ts'
+import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
+import { syncPrebuiltSettingsClientVersion } from './runtime-client-version.ts'
 import { isWin7Target, resolveWin7OverlayDirectory } from './win7-runtime.mjs'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
@@ -180,6 +182,8 @@ async function main(): Promise<void> {
         applyRuntimeOverlay(win7Overlay, DSH_OUTPUT_ROOT)
       })
     }
+    const buildVersion = resolveDesktopBuildVersion(process.env, release.version)
+    syncPrebuiltSettingsClientVersion(DSH_OUTPUT_ROOT, release.version, buildVersion)
     if (officeEngine === 'wasm') {
       // Electron's ASAR fs.lstatSync(..., { throwIfNoEntry: false }) can return a falsy non-undefined
       // sentinel for missing entries inside app.asar, making libreoffice-kit's installedPackageExists()

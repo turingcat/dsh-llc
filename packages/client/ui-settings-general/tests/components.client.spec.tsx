@@ -27,7 +27,7 @@ import { CurrentVersionRow } from '../src/client/CurrentVersionRow.tsx'
 import { DesktopUpdateBadge } from '../src/client/DesktopUpdateIndicator.tsx'
 import type { DesktopUpdateView } from '../src/types.ts'
 
-afterEach(() => { cleanup(); vi.unstubAllEnvs() })
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 // The seat's key domain is settings ∪ common; the stub answers from the
 // package dictionary and falls back to the key like the real chain.
@@ -225,17 +225,18 @@ it('reports a failed developer-tool write and allows retry', async () => {
 })
 
 describe('current version', () => {
+  const translateWith = (dictionary: Record<string, string>): TriggerContentProps['t'] => (key, params) => {
+    let text = dictionary[key] ?? key
+    for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, String(value))
+    return text
+  }
+
   it.each([
     ['Current version: 1.2.3-rc.4', en],
     ['当前版本：1.2.3-rc.4', zh],
   ])('renders the localized release label %s', (expected, dictionary) => {
     vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3-rc.4')
-    const translate: TriggerContentProps['t'] = (key, params) => {
-      let text = (dictionary as Record<string, string>)[key] ?? key
-      for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, String(value))
-      return text
-    }
-    render(<CurrentVersionRow {...kit} t={translate} />)
+    render(<CurrentVersionRow {...kit} t={translateWith(dictionary as Record<string, string>)} />)
     expect(screen.getByText(expected)).toBeTruthy()
     expect(screen.queryByRole('button')).toBeNull()
   })
@@ -244,5 +245,28 @@ describe('current version', () => {
     vi.stubEnv('DSH_CLIENT_VERSION', undefined)
     const view = render(<CurrentVersionRow {...kit} t={t} />)
     expect(view.container.textContent).toBe('')
+  })
+
+  it('prefers the Desktop shell runtime appVersion over the build-time DSH_CLIENT_VERSION', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.0-rc.3')
+    vi.stubGlobal('dshDesktop', { protocolVersion: 1, appVersion: '1.1.0-rc.1' })
+    render(<CurrentVersionRow {...kit} t={translateWith(zh as Record<string, string>)} />)
+    expect(screen.getByText('当前版本：1.1.0-rc.1')).toBeTruthy()
+    expect(screen.queryByText('当前版本：0.2.0-rc.3')).toBeNull()
+  })
+
+  it('falls back to DSH_CLIENT_VERSION when dshDesktop appVersion is missing, blank, or incompatible', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.0-rc.3')
+    const translate = translateWith(zh as Record<string, string>)
+    for (const carrier of [
+      { protocolVersion: 2, appVersion: '9.9.9' },
+      { protocolVersion: 1, appVersion: '   ' },
+      { protocolVersion: 1 },
+    ]) {
+      vi.stubGlobal('dshDesktop', carrier)
+      const view = render(<CurrentVersionRow {...kit} t={translate} />)
+      expect(screen.getByText('当前版本：0.2.0-rc.3')).toBeTruthy()
+      view.unmount()
+    }
   })
 })

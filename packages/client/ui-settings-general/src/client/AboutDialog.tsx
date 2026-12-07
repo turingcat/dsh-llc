@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { CHANGELOG, CHANGELOG_VIEW_LIMIT, type ChangelogEntry } from './changelog.ts'
+import { resolveCurrentVersion } from './current-version.ts'
 import css from './AboutDialog.module.css'
 
 /** Which face of the About dialog is showing. */
@@ -33,7 +34,7 @@ export function AboutDialog({ open, onClose, t, resolveNotes }: AboutDialogProps
   const [face, setFace] = useState<AboutFace>('about')
   // Reopening always shows the product face first.
   useEffect(() => { if (open) setFace('about') }, [open])
-  const version = process.env.DSH_CLIENT_VERSION
+  const version = resolveCurrentVersion()
   const entries = CHANGELOG.slice(0, CHANGELOG_VIEW_LIMIT)
   return (
     <Modal

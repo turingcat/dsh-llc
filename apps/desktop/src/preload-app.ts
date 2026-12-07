@@ -10,9 +10,21 @@ import { syncWindowsAppearance } from './preload-windows.ts'
 import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 
+const APP_VERSION_ARG_PREFIX = '--dsh-app-version='
+
+function readDesktopAppVersion(): string | undefined {
+  const value = process.argv
+    .find(argument => argument.startsWith(APP_VERSION_ARG_PREFIX))
+    ?.slice(APP_VERSION_ARG_PREFIX.length)
+    .trim()
+  return value === undefined || value === '' ? undefined : value
+}
+
 function createProductApi(): DshDesktopProductApi {
+  const appVersion = readDesktopAppVersion()
   return {
     protocolVersion: 1,
+    ...(appVersion === undefined ? {} : { appVersion }),
     browser: createDesktopBrowserBridge(),
     deviceInfo: () => ipcRenderer.invoke(DESKTOP_IPC.deviceInfo) as Promise<string>,
     keyboard: {

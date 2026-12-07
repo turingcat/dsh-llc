@@ -224,6 +224,7 @@ function chromeFallbackFill(): string {
 }
 
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
+  const appVersion = app.getVersion().trim()
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -248,6 +249,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     } : {}),
     webPreferences: {
       preload,
+      ...(appVersion === '' ? {} : { additionalArguments: [`--dsh-app-version=${appVersion}`] }),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
