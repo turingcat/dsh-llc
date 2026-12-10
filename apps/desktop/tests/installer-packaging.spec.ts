@@ -102,6 +102,7 @@ describe('installer preparation preserves application dependencies', () => {
       category: 'Development',
     })
     expect(kylinArm.deb.depends).toEqual(expect.arrayContaining(['libgtk-3-0', 'libsecret-1-0']))
+    expect(kylinArm.deb.recommends).toEqual(expect.arrayContaining(['fcitx-frontend-gtk3 | fcitx5-frontend-gtk3']))
   })
 
   it('packages every preload entry point the shell loads', async () => {

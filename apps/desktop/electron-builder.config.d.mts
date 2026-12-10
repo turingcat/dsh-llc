@@ -58,6 +58,7 @@ export interface DesktopElectronBuilderConfig {
   }
   readonly deb: {
     readonly depends: readonly string[]
+    readonly recommends: readonly string[]
   }
   readonly nsis: {
     readonly include: string

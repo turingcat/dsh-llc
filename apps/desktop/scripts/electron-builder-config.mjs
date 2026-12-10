@@ -39,6 +39,7 @@ import {
   desktopExtensionExtraMetadata,
   resolveDesktopExtensionEnvironment,
 } from './desktop-extension-environment.mjs'
+import { installLinuxLauncherWrapper } from './linux-launcher.mjs'
 
 /** Validate the optional gateway update origin embedded into the packaged manifest. */
 function gatewayUpdateOrigin(value) {
@@ -243,6 +244,9 @@ export function createElectronBuilderConfig(
         await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
           context.packager.appInfo.updaterCacheDirName)
       }
+      if (resolvedPlatform === 'linux') {
+        installLinuxLauncherWrapper(context.appOutDir, context.packager.config.linux?.executableName ?? 'heybuddy')
+      }
       // The bundled runtime declares whichever version prepared it: the product version for an ordinary
       // release, and a rewritten one for installed-update qualification.
       await verifyDesktopRuntime(buildPaths.dsh,
@@ -311,6 +315,9 @@ export function createElectronBuilderConfig(
         'libatspi2.0-0',
         'libuuid1',
         'libsecret-1-0',
+      ],
+      recommends: [
+        'fcitx-frontend-gtk3 | fcitx5-frontend-gtk3',
       ],
     },
     nsis: {

@@ -27,6 +27,7 @@ import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
 import { configureWin7ElectronApp, win7HostEnvironment } from './win7-environment.ts'
+import { configureLinuxElectronApp } from './linux-environment.ts'
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopDirectoryPicker, installDesktopSaveFilePicker } from './directory-picker.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
@@ -96,6 +97,7 @@ let configuredBuiltinBundles: readonly string[] = []
 /** Error-level console output of the primary window, attached to crash reports. */
 const rendererConsole = new RendererConsoleTail()
 const hardwareAccelerationDisabled = configureWin7ElectronApp(app)
+const linuxEnvironment = configureLinuxElectronApp(app)
 
 // Platform-conventional logs directory (macOS ~/Library/Logs/<name>, otherwise under userData);
 // set before ready so the first fatal report already resolves under it.
@@ -113,6 +115,7 @@ try {
     detail: {
       version: app.getVersion(), platform: process.platform, arch: process.arch, osRelease: release(), packaged: app.isPackaged,
       electron: process.versions.electron, node: process.versions.node, hardwareAccelerationDisabled,
+      ...(linuxEnvironment === undefined ? {} : { linuxEnvironment }),
     },
   })
   installDesktopGlobalErrorHandlers(desktopLogger)
