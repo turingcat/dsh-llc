@@ -146,7 +146,10 @@ export function createElectronBuilderConfig(
     directories: { output: selfSigned ? buildPaths.selfSignedArtifacts : unsigned ? buildPaths.unsignedArtifacts : buildPaths.artifacts },
     asar: true,
     electronDist: buildPaths.electron,
-    electronFuses: { runAsNode: true },
+    // On Linux, afterPack wraps `heybuddy` with the POSIX IME launcher (moving the ELF binary to
+    // `heybuddy.bin`) before electron-builder's doAddElectronFuses step; Electron already ships
+    // with RunAsNode enabled by default.
+    ...(resolvedPlatform === 'linux' ? {} : { electronFuses: { runAsNode: true } }),
     beforeBuild: async () => {
       if (resolvedPlatform !== 'win32') return true
       const installerUiDir = join(buildPaths.root, 'installer-ui')
