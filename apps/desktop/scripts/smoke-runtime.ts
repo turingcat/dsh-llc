@@ -4,12 +4,60 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { inspect, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { DesktopHostProcess } from '../src/host-process.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
+
+/**
+ * Issue one loopback smoke HTTP request with keep-alive disabled, retrying once on a transient
+ * transport error while the Host process is still alive and attaching Host diagnostics on failure.
+ */
+export async function fetchSmokeEndpoint(
+  label: string,
+  url: string | URL,
+  options: {
+    readonly headers?: Record<string, string>
+    readonly redirect?: RequestRedirect
+    readonly timeoutMs?: number
+    readonly getHostFailure?: () => Error | undefined
+    readonly getHostStderr?: () => string
+    readonly fetchImpl?: typeof fetch
+    readonly retryDelayMs?: number
+  } = {},
+): Promise<Response> {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const retryDelayMs = options.retryDelayMs ?? 250
+  const headers: Record<string, string> = { ...options.headers, connection: 'close' }
+  const maxAttempts = 2
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const init: RequestInit = {
+        headers,
+        ...(options.redirect === undefined ? {} : { redirect: options.redirect }),
+        ...(options.timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(options.timeoutMs) }),
+      }
+      return await fetchImpl(url, init)
+    } catch (error) {
+      const hostFailure = options.getHostFailure?.()
+      const isTransientTransport = error instanceof TypeError && hostFailure === undefined
+      if (isTransientTransport && attempt < maxAttempts) {
+        await new Promise((resolve) => { setTimeout(resolve, retryDelayMs) })
+        continue
+      }
+      const failureSummary = hostFailure === undefined ? '' : `; host failure: ${hostFailure.message}`
+      const rawStderr = options.getHostStderr?.().trim() ?? ''
+      const stderrSummary = rawStderr === '' ? '' : `; host stderr: ${rawStderr.slice(-2000)}`
+      throw new Error(
+        `desktop runtime: ${label} request failed: ${inspect(error, { depth: 4 })}${failureSummary}${stderrSummary}`,
+        { cause: error },
+      )
+    }
+  }
+  throw new Error(`desktop runtime: ${label} request exhausted attempts`)
+}
 
 /**
  * Check Host startup, its matching frontend, external plugins and real Office-to-PDF conversion.
@@ -26,10 +74,21 @@ export async function smokeDesktopRuntime(
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-desktop-smoke-')))
   const profile = join(home, 'profiles', 'desktop')
   let hostStderr = ''
+  let hostFailure: Error | undefined
   const host = new DesktopHostProcess(node, root, profile, undefined, { ...environment, DSH_HOME: home },
-    undefined, join(resourcesRuntime, 'primary-runtime'),
+    (error) => { hostFailure = error }, join(resourcesRuntime, 'primary-runtime'),
     { pnpm: join(resourcesRuntime, 'pnpm', 'bin', 'pnpm.cjs'), nodeBin: join(resourcesRuntime, 'bin') },
     undefined, (chunk) => { hostStderr = (hostStderr + chunk).slice(-8192) })
+  const request = (
+    label: string,
+    url: string | URL,
+    init: { headers?: Record<string, string>; redirect?: RequestRedirect; timeoutMs?: number } = {},
+  ) =>
+    fetchSmokeEndpoint(label, url, {
+      ...init,
+      getHostFailure: () => hostFailure,
+      getHostStderr: () => hostStderr,
+    })
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     createPluginProfile(profile)
@@ -105,21 +164,21 @@ export function apply(ctx) {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
     })])
     clearTimeout(timer)
-    const login = await fetch(ready.url, { redirect: 'manual' })
+    const login = await request('login', ready.url, { redirect: 'manual', timeoutMs: 30_000 })
     const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
-    const response = await fetch(new URL('/', ready.url), { headers: { cookie } })
+    const response = await request('frontend', new URL('/', ready.url), { headers: { cookie }, timeoutMs: 30_000 })
     if (response.status !== 200 || !(await response.text()).includes('<html')) {
       throw new Error('desktop runtime: packaged frontend smoke failed')
     }
-    const pluginResponse = await fetch(new URL('/desktop-smoke', ready.url), { headers: { cookie } })
+    const pluginResponse = await request('plugin', new URL('/desktop-smoke', ready.url), { headers: { cookie }, timeoutMs: 30_000 })
     const pluginBody = await pluginResponse.text()
     if (pluginBody !== 'plugin route ready') {
       const stderrSummary = hostStderr.trim() === '' ? '' : `; host stderr: ${hostStderr.trim().slice(-2000)}`
       throw new Error(`desktop runtime: plugin HTTP route failed (status ${String(pluginResponse.status)}, body ${JSON.stringify(pluginBody.slice(0, 200))}${stderrSummary})`)
     }
     for (const { extension } of inputs) {
-      const converted = await fetch(new URL(`/desktop-smoke-office/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(120_000),
+      const converted = await request(`office:${extension}`, new URL(`/desktop-smoke-office/${extension}`, ready.url), {
+        headers: { cookie }, timeoutMs: 120_000,
       })
       if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)
       const pdf = Buffer.from(await converted.arrayBuffer())
@@ -128,8 +187,8 @@ export function apply(ctx) {
         throw new Error(`desktop runtime: invalid ${extension} PDF output`)
       }
     }
-    const cliResponse = await fetch(new URL('/desktop-smoke-office-cli', ready.url), {
-      headers: { cookie }, signal: AbortSignal.timeout(120_000),
+    const cliResponse = await request('office:cli', new URL('/desktop-smoke-office-cli', ready.url), {
+      headers: { cookie }, timeoutMs: 120_000,
     })
     if (!cliResponse.ok) throw new Error(`desktop runtime: skill CLI failed: ${await cliResponse.text()}`)
     const cliResult = await cliResponse.json() as { capabilities: { runtime: { cliPath: string } }; pdf: string }
