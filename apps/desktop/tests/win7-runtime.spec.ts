@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  configureComputerUse, isWin7Target,
+  configureComputerUse, isWin7Target, patchWin7OfficeResolver,
   resolveWin7OverlayDirectory,
   resolveWin7PwshDistribution,
   resolveWin7UpdateUrl,
@@ -63,4 +63,15 @@ it.each(['win7-ia32', 'win7-x64', 'win-x64'])('stages Computer Use for supported
   configureComputerUse(root, target)
   expect(readFileSync(patch, 'utf8').trim()).toBe(target === 'win-x64' ? '- insert: []' : '[]')
   expect(existsSync(binary)).toBe(target === 'win-x64')
+})
+
+it('routes discovery and conversion through the host resolver while keeping it out of legacy options', () => {
+  const source = [
+    'async function discoverRuntime() { return await resolveEngine() }',
+    'async function resolveConverter(options) { resolveOptions(options); return await resolveEngine() }',
+  ].join('\n')
+  const patched = patchWin7OfficeResolver(source)
+  expect(patched.match(/await resolveEngine\(resolveEnginePackage\)/gu)).toHaveLength(2)
+  expect(patched).toContain('resolveConverter({ resolveEnginePackage, ...options } = {})')
+  expect(() => patchWin7OfficeResolver(source.replace('await resolveEngine()', 'null'))).toThrow('template changed')
 })

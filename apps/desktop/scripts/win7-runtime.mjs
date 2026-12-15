@@ -125,3 +125,21 @@ export function configureComputerUse(root, target) {
     rmSync(join(scope, pkg, 'native', 'bin'), { recursive: true, force: true })
   }
 }
+
+/**
+ * Route the host package resolver to the legacy WASM engine before its converter validates options.
+ * @param {string} source - Pinned Office Kit 0.1.1 entry.
+ * @returns {string} Entry with the current resolver contract.
+ */
+export function patchWin7OfficeResolver(source) {
+  const discovery = 'async function discoverRuntime()'
+  const converter = 'async function resolveConverter(options)'
+  const resolveCall = 'await resolveEngine()'
+  if (!source.includes(discovery) || !source.includes(converter) || source.split(resolveCall).length !== 3) {
+    throw new Error('Win7 Office Kit resolver template changed')
+  }
+  return source
+    .replace(discovery, 'async function discoverRuntime({ resolveEnginePackage } = {})')
+    .replace(converter, 'async function resolveConverter({ resolveEnginePackage, ...options } = {})')
+    .replaceAll(resolveCall, 'await resolveEngine(resolveEnginePackage)')
+}

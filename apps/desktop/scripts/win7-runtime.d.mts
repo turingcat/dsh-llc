@@ -60,3 +60,6 @@ export function resolveWin7UpdateUrl(env?: NodeJS.ProcessEnv): string | undefine
 
 /** Remove Computer Use from the materialized Win7 desktop only. */
 export function configureComputerUse(root: string, target: string): void
+
+/** Pass the host resolver to the 32-bit Windows WASM engine. */
+export function patchWin7OfficeResolver(source: string): string

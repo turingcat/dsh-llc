@@ -36,7 +36,7 @@ import { selectOfficeEngine } from '../../../scripts/libreoffice-packages.mjs'
 import { applyRuntimeOverlay, pinRuntimeOverlayVersions } from './runtime-overlay.ts'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { syncPrebuiltSettingsClientVersion } from './runtime-client-version.ts'
-import { configureComputerUse, isWin7Target, resolveWin7OverlayDirectory } from './win7-runtime.mjs'
+import { configureComputerUse, isWin7Target, patchWin7OfficeResolver, resolveWin7OverlayDirectory } from './win7-runtime.mjs'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const BUILD_PATHS = resolveDesktopTargetBuildPaths()
@@ -212,6 +212,10 @@ async function main(): Promise<void> {
           changed = true
         }
         if (TARGET_NAME === 'win7-ia32') {
+          if (scriptName === 'index.js') {
+            content = patchWin7OfficeResolver(content)
+            changed = true
+          }
           const hostGateNeedle = 'if (platform !== "linux") throw new Error(`Unsupported LibreOfficeKit host: ${platform}-${arch}`);'
           if (content.includes(hostGateNeedle)) {
             content = content.replaceAll(
