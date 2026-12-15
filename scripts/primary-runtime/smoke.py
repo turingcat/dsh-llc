@@ -2,6 +2,7 @@
 
 import csv
 import importlib.metadata
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -12,7 +13,10 @@ import tempfile
 
 import numpy
 # NumPy testing helpers require this native extension even without upstream test directories.
-import numpy._core._multiarray_tests
+if int(numpy.__version__.split(".", 1)[0]) >= 2:
+    import numpy._core._multiarray_tests  # noqa: F401
+else:
+    import numpy.core._multiarray_tests  # noqa: F401
 import pandas
 from docx import Document
 from docx.shared import Inches as DocxInches
@@ -38,12 +42,15 @@ def check_interpreters():
             "subprocess.run([sys.executable, '-I', '-B', '-c', 'import ssl, sqlite3, ctypes'], check=True, timeout=30)",
             str(interpreter),
         ], check=True, timeout=60)
-    with tempfile.TemporaryDirectory(prefix="dsh python venv ") as directory:
-        environment = Path(directory) / "environment"
-        subprocess.run([str(executable.with_name(names[0])), "-I", "-B", "-m", "venv", str(environment)], check=True, timeout=60)
-        python = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-        subprocess.run([str(python), "-I", "-B", "-c", "import sys; assert sys.prefix != sys.base_prefix"], check=True, timeout=30)
-        subprocess.run([str(python), "-I", "-B", "-m", "pip", "check"], check=True, timeout=30)
+    # Windows 7 targets ship embeddable Python without venv/pip; exercise venv when bundled.
+    if importlib.util.find_spec("venv") is not None:
+        with tempfile.TemporaryDirectory(prefix="dsh python venv ") as directory:
+            environment = Path(directory) / "environment"
+            subprocess.run([str(executable.with_name(names[0])), "-I", "-B", "-m", "venv", str(environment)], check=True, timeout=60)
+            python = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+            subprocess.run([str(python), "-I", "-B", "-c", "import sys; assert sys.prefix != sys.base_prefix"], check=True, timeout=30)
+            if importlib.util.find_spec("pip") is not None:
+                subprocess.run([str(python), "-I", "-B", "-m", "pip", "check"], check=True, timeout=30)
 
 
 def main():
