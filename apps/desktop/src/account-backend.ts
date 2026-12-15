@@ -43,7 +43,7 @@ export function accountView(value: unknown): AccountView {
     || !('phase' in attempt) || !['initializing', 'waiting-browser', 'exchanging', 'committing', 'succeeded', 'cancelled', 'expired', 'failed'].includes(String(attempt.phase))
     || ('authorizeUrl' in attempt && typeof attempt.authorizeUrl !== 'string')
     || ('expiresAt' in attempt && (typeof attempt.expiresAt !== 'number' || !Number.isFinite(attempt.expiresAt)))
-    || ('errorCode' in attempt && !['network', 'protocol', 'expired', 'storage'].includes(String(attempt.errorCode))))) {
+    || ('errorCode' in attempt && !['no-response', 'network', 'protocol', 'expired', 'storage'].includes(String(attempt.errorCode))))) {
     throw new Error('desktop account: invalid attempt')
   }
   if (attempt !== null && 'authorizeUrl' in attempt) {
@@ -151,7 +151,14 @@ export function desktopAccountBackend(
               }
               if (frame.streamId === expiryStreamId && frame.type === 'item' && frame.value === 'session-expired') { expired(); return }
               if (frame.streamId !== streamId) throw new Error('desktop account: unexpected stream')
-              if (frame.type === 'item') listener(accountView(frame.value))
+              if (frame.type === 'item') {
+                const update = frame.value
+                if (typeof update !== 'object' || update === null || !('type' in update)
+                  || (update.type !== 'snapshot' && update.type !== 'credentials-changed') || !('state' in update)) {
+                  throw new Error('desktop account: invalid stream update')
+                }
+                listener(accountView(update.state))
+              }
               else socket?.close()
             } catch { socket?.close() }
           })

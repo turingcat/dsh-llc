@@ -89,7 +89,7 @@ it('receives live expiry separately from account snapshots', async () => {
     if (streams.size === 3) opened.resolve(undefined)
   })
   await opened.promise
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('account/watch'), value: snapshot }))
+  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('account/watch'), value: { type: 'snapshot', state: snapshot } }))
   await received.promise
   socket.send(JSON.stringify({ type: 'item', streamId: streams.get('productAnalytics/watchPolicy'), value: true }))
   await vi.waitFor(() => { expect(onAnalyticsEnabledChanged).toHaveBeenLastCalledWith(true) })
