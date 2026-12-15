@@ -236,9 +236,9 @@ describe('prepare-win7-overlay', () => {
     expect(readPeStaticImports(readFileSync(join(runtimeX64, 'node_modules', 'sherpa-onnx-win-x64', 'onnxruntime.dll')))
       .every(imp => imp.dll === 'dsho.dll')).toBe(true)
 
-    // Case 2: win7-x64 with user32.dll imported exercises SetThreadDpiAwarenessContext optional forwarding.
+    // Case 2: win7-x64 with dsoffice.exe (0.2.x) and user32.dll imported exercises SetThreadDpiAwarenessContext optional forwarding.
     writeFileSync(
-      join(refX64, '@deepseek-ai', 'libreoffice-kit-win32-x64', 'bin', 'libreoffice-kit.exe'),
+      join(refX64, '@deepseek-ai', 'libreoffice-kit-win32-x64', 'bin', 'dsoffice.exe'),
       buildSyntheticPe(true, [
         { dllName: 'kernel32.dll', symbols: ['GetCurrentPackageFullName', 'GetSystemTimePreciseAsFileTime'] },
         { dllName: 'user32.dll', symbols: ['SetThreadDpiAwarenessContext'] },
@@ -248,6 +248,22 @@ describe('prepare-win7-overlay', () => {
     const planWithUser32 = planWin7ShimDefs('win7-x64', refX64)
     expect(planWithUser32.dshloRenames?.['user32.dll']).toBe('dshlo.dll')
     expect(planWithUser32.dshloDef?.content).toContain('SetThreadDpiAwarenessContext = DshSetThreadDpiAwarenessContext')
+    const overlayDsoffice = join(root, 'overlay-x64-dsoffice')
+    const manifestDsoffice = buildWin7OverlayFromReference({
+      target: 'win7-x64',
+      referenceNodeModules: refX64,
+      outputDir: overlayDsoffice,
+      ucrtSource,
+      rgExePath: join(shimsDir, 'rg.exe'),
+      shimDlls: {
+        dshw7: join(shimsDir, 'dshw7.dll'),
+        dsho: join(shimsDir, 'dsho.dll'),
+        dshlo: join(shimsDir, 'dshlo.dll'),
+      },
+      pins: { sharp: '0.35.3' },
+      helperSource: 'const rm = async () => {};\n',
+    })
+    expect(manifestDsoffice.entries.some(entry => entry.path === 'node_modules/@deepseek-ai/libreoffice-kit-win32-x64/bin/dsoffice.exe')).toBe(true)
 
     // Case 3: win7-ia32 skips libreoffice-kit-win32-x64 native binary and rewrites ia32 PE32 images.
     const refIa32 = join(root, 'ref-ia32', 'node_modules')

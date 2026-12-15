@@ -187,6 +187,17 @@ export function patchLibreOfficeKitRmSource(source: string, helperSource?: strin
   })
 }
 
+function resolveLibreOfficeKitWin32Exe(referenceNodeModules: string): { readonly filename: string; readonly fullPath: string } {
+  const binDir = join(referenceNodeModules, '@deepseek-ai', 'libreoffice-kit-win32-x64', 'bin')
+  for (const filename of ['dsoffice.exe', 'libreoffice-kit.exe'] as const) {
+    const fullPath = join(binDir, filename)
+    if (existsSync(fullPath)) {
+      return { filename, fullPath }
+    }
+  }
+  throw new Error(`win7 overlay: reference LibreOffice Kit executable missing under ${binDir} (expected dsoffice.exe or libreoffice-kit.exe)`)
+}
+
 /**
  * Inspect reference PE binaries to build forwarder `.def` tables and DLL rename maps for Win7 shims.
  * @param target - Windows 7 architecture target (`win7-x64` or `win7-ia32`).
@@ -234,10 +245,7 @@ export function planWin7ShimDefs(target: Win7Target, referenceNodeModules: strin
     return { dshoDef, dshoRenames, dshkfDef, dshkfRenames }
   }
 
-  const kitExePath = join(referenceNodeModules, '@deepseek-ai', 'libreoffice-kit-win32-x64', 'bin', 'libreoffice-kit.exe')
-  if (!existsSync(kitExePath)) {
-    throw new Error(`win7 overlay: reference LibreOffice Kit executable missing at ${kitExePath}`)
-  }
+  const { fullPath: kitExePath } = resolveLibreOfficeKitWin32Exe(referenceNodeModules)
   const kitImports = readPeStaticImports(readFileSync(kitExePath))
   const importedDlls = new Set(kitImports.map(entry => entry.dll.toLowerCase()))
   const dshloDlls = [
@@ -354,16 +362,14 @@ export function buildWin7OverlayFromReference(options: BuildWin7OverlayOptions):
     if (shimDlls.dshlo === undefined || shimPlan.dshloRenames === undefined) {
       throw new Error('win7 overlay: win7-x64 requires dshlo.dll and dshlo rename plan')
     }
-    const refKitExe = verifyRegularFile(
-      join(referenceNodeModules, '@deepseek-ai', 'libreoffice-kit-win32-x64', 'bin', 'libreoffice-kit.exe'),
-      'reference libreoffice-kit.exe',
-    )
+    const { filename: kitExeFilename, fullPath: kitExePath } = resolveLibreOfficeKitWin32Exe(referenceNodeModules)
+    const refKitExe = verifyRegularFile(kitExePath, `reference ${kitExeFilename}`)
     const origKitBytes = readFileSync(refKitExe)
     const patchedKit = renamePeImportDlls(origKitBytes, shimPlan.dshloRenames)
     stageBytes(
-      'files/libreoffice-kit/libreoffice-kit.exe',
+      `files/libreoffice-kit/${kitExeFilename}`,
       patchedKit.bytes,
-      'node_modules/@deepseek-ai/libreoffice-kit-win32-x64/bin/libreoffice-kit.exe',
+      `node_modules/@deepseek-ai/libreoffice-kit-win32-x64/bin/${kitExeFilename}`,
       sha256Hex(origKitBytes),
     )
     stageFile(
