@@ -27,3 +27,10 @@ it('rejects targets without a declared native engine even when WASM is declared'
   expect(() => selectOfficeEngine({}, { platform: 'darwin', arch: 'x64' }))
     .toThrow('Office engine @deepseek-ai/libreoffice-kit-darwin-x64 is not declared for darwin/x64.')
 })
+
+it('allows the declared WASM engine only for the 32-bit Windows compatibility payload', () => {
+  const manifest = { optionalDependencies: { '@deepseek-ai/libreoffice-kit-wasm': '0.1.1' } }
+  expect(selectOfficeEngine(manifest, { platform: 'win32', arch: 'ia32' })).toBe('wasm')
+  expect(() => selectOfficeEngine({}, { platform: 'win32', arch: 'ia32' })).toThrow('not declared')
+  expect(() => selectOfficeEngine(manifest, { platform: 'win32', arch: 'x64' })).toThrow('not declared')
+})

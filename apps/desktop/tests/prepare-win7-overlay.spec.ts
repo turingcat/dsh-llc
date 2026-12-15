@@ -140,6 +140,8 @@ describe('prepare-win7-overlay', () => {
       'koffi',
       '@koromix/koffi-win32-ia32',
     ])
+    expect(ia32Pins.find(pin => pin.name === '@deepseek-ai/libreoffice-kit')?.version).toBe('0.1.1')
+    expect(x64Pins.find(pin => pin.name === '@deepseek-ai/libreoffice-kit')?.version).not.toBe('0.1.1')
     for (const pin of ia32Pins) expect(pin.integrity).toMatch(/^sha512-/u)
   })
 

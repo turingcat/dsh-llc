@@ -138,6 +138,16 @@ export function resolveWin7OverlayLockPins(
   const pins: Win7OverlayPackagePin[] = []
 
   for (const name of overlayPackageNames(target)) {
+    // The native-only kit has no 32-bit Windows engine. Pin the matching
+    // WASM-capable JS sources for both overlay construction and installation.
+    if (target === 'win7-ia32' && name === '@deepseek-ai/libreoffice-kit') {
+      pins.push({
+        name,
+        version: '0.1.1',
+        integrity: 'sha512-vML+3Nh/159k/TWuxLfZU1O39BA0m+/jybfySu9dJaTHR2oAi+hHWud6iRhBaCie5N6ADfo4DNHajBk52pmRog==',
+      })
+      continue
+    }
     const prefix = `${name}@`
     const matches = new Map<string, string>()
     for (const [key, metadata] of entries) {

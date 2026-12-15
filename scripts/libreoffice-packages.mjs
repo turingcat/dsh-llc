@@ -5,17 +5,19 @@ import { createRequire } from 'node:module'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
 /**
- * Require the declared native engine for the target. Linux distributions are glibc builds, so a Linux target selects
+ * Select the declared engine, allowing WASM only for 32-bit Windows. Linux distributions are glibc builds, so a Linux target selects
  * the kit's glibc engine for its CPU.
  * @param {{ optionalDependencies?: Record<string, string> }} manifest - Installed kit manifest.
  * @param {{ platform: string, arch: string }} target - Distribution platform and CPU.
  * @returns {string} Engine package suffix.
- * @throws {Error} When the kit manifest does not declare a native engine for the target.
+ * @throws {Error} When the kit manifest does not declare a compatible engine for the target.
  */
 export function selectOfficeEngine(manifest, target) {
   const native = target.platform === 'linux' ? `linux-${target.arch}-glibc` : `${target.platform}-${target.arch}`
   const name = `@deepseek-ai/libreoffice-kit-${native}`
   if (!Object.hasOwn(manifest.optionalDependencies ?? {}, name)) {
+    if (target.platform === 'win32' && target.arch === 'ia32'
+      && Object.hasOwn(manifest.optionalDependencies ?? {}, '@deepseek-ai/libreoffice-kit-wasm')) return 'wasm'
     throw new Error(`Office engine ${name} is not declared for ${target.platform}/${target.arch}.`)
   }
   return native
