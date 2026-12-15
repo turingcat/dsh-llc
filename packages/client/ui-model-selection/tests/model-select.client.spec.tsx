@@ -1286,8 +1286,7 @@ describe('ModelSelect pricing and speed tier', () => {
     }))
     render(<ModelSelect {...responsiveHooks()} locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={vi.fn()} t={t} renderSlot={renderLabel} />)
-    fireEvent.click(screen.getByRole('button', { name: /选择模型，当前/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+    fireEvent.click(screen.getByRole('button', { name: /请选择模型/ }))
 
     expect(screen.getByText('图').getAttribute('data-tone')).toBe('solid')
     const unknown = screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Unknown/ })

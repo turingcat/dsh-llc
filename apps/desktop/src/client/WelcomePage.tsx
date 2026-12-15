@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 /** Desktop welcome presentation: one in-app OA login form; credentials never leave the preload boundary. */
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Toast.tsx'
 import type { WelcomeApi } from '../welcome-api.ts'
 
 /** Login and password bounds validated before the submission leaves the renderer. */
