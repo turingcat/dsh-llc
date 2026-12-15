@@ -293,6 +293,10 @@ macOS 在安装准备阶段等待产品主窗口退出全屏，再显示重启�
 
 已确认 Host 退出但任务未成功收尾时，常规与强更弹窗均展示本地化恢复提示。两种语言都根据类型化的准备失败原因选择提示，翻译文案变化不会改变失败分类。“查看技术详情”默认折叠，仅展示退出状态、信号、关闭确认和截止时间事实，不展示插件 stderr。展开详情既不重试，也不授权安装。
 
+### 网关更新通道
+
+配置 `DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN` 后（打包时随全目标 `dshDesktopTarget` 一并写入应用清单 `dshGatewayUpdateOrigin`），常规更新不再使用 `electron-updater`，改为轮询所配置 `new-api` 站点的 `GET /api/desktop/pre-release` 元数据接口。协调器支持全部 6 个发布通道（`win-x64`、`win7-x64`、`win7-ia32`、`mac-arm64`、`kylin-x64`、`kylin-arm64`），要求 `data.version` 与匹配安装包文件名中的合法 SemVer 一致且高于当前版本（Windows/麒麟允许 `-unsigned` 后缀，macOS 允许 `-self-signed` 后缀）；下载时流式写入 `<userData>/gateway-updates/*.part` 并增量计算 SHA-256，校验 `Content-Length` 后拉取同名 `<downloadUrl>.sha256`（严格单行格式、4 KiB 流式上限、恒定时间摘要比对）通过后才原子改名，任何异常均清理 `.part`。任务安全收尾并停止 Host 后，Windows 以分离进程启动 NSIS `.exe` 安装器并退出；macOS（`.dmg`）与麒麟（`.deb`）通过 `shell.openPath` 打开已下载安装包并退出，由用户按系统提示完成安装。
+
 <a id="local-desktop-settings"></a>
 
 ### 本地桌面设置

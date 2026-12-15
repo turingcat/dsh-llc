@@ -81,6 +81,7 @@ describe('installer preparation preserves application dependencies', () => {
       DSH_DESKTOP_UNSIGNED: '1',
     }, 'win32', 'x64')
     expect(winX64.artifactName).toBe('HeyBuddy-${version}-${os}-${arch}-unsigned.${ext}')
+    expect(winX64.extraMetadata.dshDesktopTarget).toBe('win-x64')
 
     const win7Ia32 = createElectronBuilderConfig({
       ...base,
@@ -96,6 +97,7 @@ describe('installer preparation preserves application dependencies', () => {
       DSH_DESKTOP_TARGET: 'kylin-arm64',
     }, 'linux', 'arm64')
     expect(kylinArm.artifactName).toBe('HeyBuddy-${version}-kylin-arm64.${ext}')
+    expect(kylinArm.extraMetadata.dshDesktopTarget).toBe('kylin-arm64')
     expect(kylinArm.linux).toMatchObject({
       executableName: 'heybuddy',
       target: ['deb', 'tar.gz'],
@@ -103,6 +105,17 @@ describe('installer preparation preserves application dependencies', () => {
     })
     expect(kylinArm.deb.depends).toEqual(expect.arrayContaining(['libgtk-3-0', 'libsecret-1-0']))
     expect(kylinArm.deb.recommends).toEqual(expect.arrayContaining(['fcitx-frontend-gtk3 | fcitx5-frontend-gtk3']))
+    const macArm = createElectronBuilderConfig({
+      DSH_DESKTOP_APP_ID: 'com.heybuddy.desktop.local',
+      DSH_DESKTOP_MACOS_SELF_SIGNED: '1',
+      DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'A'.repeat(40),
+      DSH_DESKTOP_MACOS_CERTIFICATE_SHA256: 'B'.repeat(64),
+      DSH_DESKTOP_MACOS_CERTIFICATE_COMMON_NAME: 'HeyBuddy Local Test',
+      DSH_DESKTOP_TARGET: 'mac-arm64',
+      DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN: 'https://ai.linyeyun.cn',
+    }, 'darwin', 'arm64')
+    expect(macArm.extraMetadata.dshDesktopTarget).toBe('mac-arm64')
+    expect(macArm.extraMetadata.dshGatewayUpdateOrigin).toBe('https://ai.linyeyun.cn')
   })
 
   it('packages every preload entry point the shell loads', async () => {

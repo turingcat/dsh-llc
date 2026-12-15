@@ -47,8 +47,8 @@ import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import {
   GatewayUpdateCoordinator,
+  resolveGatewayUpdateChannel,
   resolveGatewayUpdateOrigin,
-  type GatewayUpdateChannel,
 } from './gateway-update.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
@@ -872,12 +872,11 @@ async function main(): Promise<void> {
   const desktopTarget = typeof manifest.dshDesktopTarget === 'string'
     ? manifest.dshDesktopTarget
     : undefined
-  const gatewayChannel: GatewayUpdateChannel = desktopTarget === 'win7-x64' || desktopTarget === 'win7-ia32'
-    ? desktopTarget
-    : 'win-x64'
+  const gatewayChannel = resolveGatewayUpdateChannel(desktopTarget, process.platform, process.arch)
   const gatewayUpdateOrigin = resolveGatewayUpdateOrigin(app.isPackaged
     ? (typeof manifest.dshGatewayUpdateOrigin === 'string' ? manifest.dshGatewayUpdateOrigin : undefined)
     : process.env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN)
+  const manualGatewayInstaller = gatewayUpdateOrigin !== undefined && process.platform !== 'win32'
   const beforeUpdateRestart = async (): Promise<boolean> => {
     await commandManager.idle()
     await workspaceRecovery
@@ -887,12 +886,19 @@ async function main(): Promise<void> {
     const active = await host.updateTasks('inspect')
     const parent = currentDialogWindow()
     if (parent === undefined || !await prepareDesktopUpdateWindow(parent, locale.messages.updateFullscreenTimeout)) return false
-    const ready = desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform)
+    const ready = desktopUpdateReadyConfirmation(
+      locale.messages,
+      updates.state.version ?? '',
+      process.platform,
+      manualGatewayInstaller,
+    )
     const confirmation: Electron.MessageBoxOptions = {
       type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
       message: active ? locale.messages.updateActiveTasks : ready.message,
       detail: active ? locale.messages.updateActiveTasksDetail : ready.detail,
-      buttons: active ? [locale.messages.updateStopTasks, locale.messages.updateLater] : [locale.messages.installAndRestart],
+      buttons: active
+        ? [locale.messages.updateStopTasks, locale.messages.updateLater]
+        : [manualGatewayInstaller ? locale.messages.openInstaller : locale.messages.installAndRestart],
       defaultId: 1, cancelId: 1,
     }
     if (isMandatory()) {

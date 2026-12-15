@@ -254,10 +254,14 @@ describe('Desktop extension environment settings', () => {
       expect(loaded.DSH_DESKTOP_OA_SIDECAR_DIR).toBe(sidecarDir)
       expect(() => { validateDesktopPackageEnvironment(loaded, WINDOWS, { unsigned: true }) }).not.toThrow()
 
-      await writeFile(join(directory, '.env.macos.self-signed'), 'DSH_DESKTOP_OA_SIDECAR_DIR=none\nDSH_DESKTOP_BUILTIN_BUNDLES=@example/bundle-a\nDSH_DESKTOP_BASE_BUNDLE=prebuilt/local-base.tar.gz\n')
+      await writeFile(
+        join(directory, '.env.macos.self-signed'),
+        'DSH_DESKTOP_OA_SIDECAR_DIR=none\nDSH_DESKTOP_BUILTIN_BUNDLES=@example/bundle-a\nDSH_DESKTOP_BASE_BUNDLE=prebuilt/local-base.tar.gz\nDSH_DESKTOP_GATEWAY_UPDATE_ORIGIN=https://ai.linyeyun.cn\n',
+      )
       const selfSigned = loadDesktopPackageEnvironment('darwin', {}, directory, { selfSigned: true })
       expect(selfSigned.DSH_DESKTOP_OA_SIDECAR_DIR).toBe('none')
       expect(selfSigned.DSH_DESKTOP_BASE_BUNDLE).toBe(join(directory, 'prebuilt', 'local-base.tar.gz'))
+      expect(selfSigned.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN).toBe('https://ai.linyeyun.cn')
       expect(() => { validateDesktopPackageEnvironment(selfSigned, MACOS, { selfSigned: true }) }).not.toThrow()
 
       await writeFile(join(directory, '.env.macos.self-signed'), 'DSH_DESKTOP_LOG_UPLOAD_KEY=forbidden\n')

@@ -293,6 +293,10 @@ If task teardown fails after confirmed Host exit, installation is refused and th
 
 Confirmed Host exit without successful task teardown displays localized recovery guidance in both ordinary and mandatory update dialogs. A typed preparation cause selects that guidance in each locale; changing translated wording cannot reclassify the failure. “View technical details” is collapsed by default and exposes only exit status, signal, shutdown acknowledgement, and deadline facts, not plugin stderr. Expanding it neither retries nor authorizes installation.
 
+### Gateway update channel
+
+When `DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN` is configured (embedded into the packaged manifest as `dshGatewayUpdateOrigin` alongside `dshDesktopTarget` for every build target), ordinary updates switch from `electron-updater` to the configured `new-api` gateway's `GET /api/desktop/pre-release` metadata endpoint. The coordinator resolves its channel across all six supported targets (`win-x64`, `win7-x64`, `win7-ia32`, `mac-arm64`, `kylin-x64`, `kylin-arm64`), validates that `data.version` and the matched artifact filename carry the same SemVer higher than the running version (accepting `-unsigned` on Windows/Kylin and `-self-signed` on macOS), streams the installer into `<userData>/gateway-updates/*.part` while hashing SHA-256, fetches and verifies the companion `<downloadUrl>.sha256` file (strict single-entry format, 4 KiB cap, constant-time digest comparison) before atomic rename, and cleans up `.part` on any error. After task-safe Host teardown, Windows launches the NSIS `.exe` in a detached process and quits, whereas macOS (`.dmg`) and Kylin (`.deb`) open the downloaded installer via `shell.openPath` before quitting so the user can complete installation.
+
 <a id="local-desktop-settings"></a>
 
 ### Local desktop settings

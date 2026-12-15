@@ -52,7 +52,7 @@ export function loadDesktopPackageEnvironment(platform, environment = process.en
   }
   const platformSetting = platform === 'win32' ? WINDOWS_SETTING : platform === 'darwin' ? MACOS_SETTING : undefined
   for (const name of Object.keys(settings)) {
-    if (selfSigned && !/^DSH_DESKTOP_(?:APP_ID|NPM_REGISTRY|BASE_BUNDLE|BUILTIN_BUNDLES|EXTRA_PLUGINS_DIR|OA_SIDECAR_DIR|AUTH_NAMESPACE|PRODUCT_ID|PRODUCT_URL|MACOS_(?:PACK_CONCURRENCY|DOWNLOAD_PROXY))$/u.test(name)) {
+    if (selfSigned && !/^DSH_DESKTOP_(?:APP_ID|NPM_REGISTRY|BASE_BUNDLE|BUILTIN_BUNDLES|EXTRA_PLUGINS_DIR|OA_SIDECAR_DIR|AUTH_NAMESPACE|PRODUCT_ID|PRODUCT_URL|GATEWAY_UPDATE_ORIGIN|MACOS_(?:PACK_CONCURRENCY|DOWNLOAD_PROXY))$/u.test(name)) {
       throw new Error(`desktop package: unsupported local setting ${name} in ${path}`)
     }
     if (!SHARED_SETTING.test(name) && !(platformSetting !== undefined && platformSetting.test(name))) {

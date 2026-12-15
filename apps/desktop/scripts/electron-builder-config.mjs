@@ -129,7 +129,7 @@ export function createElectronBuilderConfig(
     protocols: [{ name: DESKTOP_PRODUCT_NAME, schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
-      ...(buildTarget === 'win7-x64' || buildTarget === 'win7-ia32' ? { dshDesktopTarget: buildTarget } : {}),
+      dshDesktopTarget: buildTarget,
       ...(selfSigned ? { dshSelfSigned: true } : {}),
       dshMandatoryUpdatePolicy: policy,
       ...gatewayOrigin === undefined ? {} : { dshGatewayUpdateOrigin: gatewayOrigin },

@@ -126,6 +126,7 @@ export const en = {
   updateDownloadedTitle: 'Version {version} is ready to install',
   updateDownloadedDetail: 'The app will close during the update and reopen automatically when it is complete.',
   updateDownloadedDetailWindows: 'The app will close temporarily during the update and reopen automatically when it is complete.\n\nThe update may take some time. Please wait and do not launch the app again during installation.',
+  updateDownloadedDetailManual: 'The app will close and open the downloaded installer package. Follow the system prompt to finish the update and reopen the app.',
   updateClose: 'Close',
   updateAcknowledge: 'OK',
   updateLater: 'Update later',
@@ -147,6 +148,7 @@ export const en = {
   updateAvailable: 'New version available: {version}',
   updateDetail: 'Once the download is complete, you can install the update and restart the app.',
   installAndRestart: 'Install and Restart',
+  openInstaller: 'Open Installer',
   later: 'Later',
   updateFailedTitle: 'Update Failed',
   mandatoryTitle: 'Update to continue',
@@ -320,6 +322,7 @@ export const zh = {
   updateDownloadedTitle: '新版本 {version} 已准备就绪',
   updateDownloadedDetail: '更新期间应用将暂时关闭，完成后会自动打开。',
   updateDownloadedDetailWindows: '更新期间应用将暂时关闭，完成后会自动打开。\n\n更新可能需要一些时间，请耐心等待，期间请勿重复启动应用。',
+  updateDownloadedDetailManual: '应用将关闭并打开已下载的安装包，请按系统提示完成更新后重新打开应用。',
   updateClose: '关闭',
   updateAcknowledge: '确定',
   updateLater: '稍后更新',
@@ -341,6 +344,7 @@ export const zh = {
   updateAvailable: '发现新版本 {version}',
   updateDetail: '下载完成后，可安装并重启应用。',
   installAndRestart: '安装并重启',
+  openInstaller: '打开安装包',
   later: '稍后',
   updateFailedTitle: '更新失败',
   mandatoryTitle: '请更新后继续使用',
@@ -499,6 +503,7 @@ export const ja = {
   updateDownloadedTitle: 'バージョン {version} をインストールする準備ができました',
   updateDownloadedDetail: 'アップデート中はアプリが終了し、完了後に自動的に再起動します。',
   updateDownloadedDetailWindows: 'アップデート中はアプリが一時的に終了し、完了後に自動的に再起動します。\n\nアップデートには時間がかかる場合があります。インストール中はアプリを再度起動せずにお待ちください。',
+  updateDownloadedDetailManual: 'アプリを終了し、ダウンロードしたインストーラーを開きます。システムの案内に従って更新を完了し、アプリを再度開いてください。',
   updateClose: '閉じる',
   updateAcknowledge: 'OK',
   updateLater: '後でアップデート',
@@ -520,6 +525,7 @@ export const ja = {
   updateAvailable: '新しいバージョンがあります: {version}',
   updateDetail: 'ダウンロードが完了したら、アップデートをインストールしてアプリを再起動できます。',
   installAndRestart: 'インストールして再起動',
+  openInstaller: 'インストーラーを開く',
   later: '後で',
   updateFailedTitle: 'アップデートに失敗しました',
   mandatoryTitle: '続行するにはアップデートしてください',
@@ -670,6 +676,7 @@ export const es = {
   updateDownloadedTitle: 'La versión {version} está lista para instalar.',
   updateDownloadedDetail: 'La aplicación se cerrará durante la actualización y se volverá a abrir automáticamente cuando se complete.',
   updateDownloadedDetailWindows: 'La aplicación se cerrará temporalmente durante la actualización y se volverá a abrir automáticamente cuando se complete.\n\nLa actualización puede tardar algún tiempo. Espere y no vuelva a iniciar la aplicación durante la instalación.',
+  updateDownloadedDetailManual: 'La aplicación se cerrará y abrirá el paquete de instalación descargado. Siga las indicaciones del sistema para completar la actualización y vuelva a abrir la aplicación.',
   updateClose: 'Cerrar',
   updateAcknowledge: 'OK',
   updateLater: 'Actualizar más tarde',
@@ -691,6 +698,7 @@ export const es = {
   updateAvailable: 'Nueva versión disponible: {version}',
   updateDetail: 'Una vez que se completa la descarga, puede instalar la actualización y reiniciar la aplicación.',
   installAndRestart: 'Instalar y reiniciar',
+  openInstaller: 'Abrir instalador',
   later: 'Más tarde',
   updateFailedTitle: 'Actualización fallida',
   mandatoryTitle: 'Actualizar para continuar',
@@ -841,6 +849,7 @@ export const fr = {
   updateDownloadedTitle: 'La version {version} est prête à installer',
   updateDownloadedDetail: "L'application se fermera pendant la mise à jour et rouvrira automatiquement une fois celle-ci terminée.",
   updateDownloadedDetailWindows: "L'application se fermera temporairement pendant la mise à jour et rouvrira automatiquement une fois celle-ci terminée.\n\nLa mise à jour peut prendre un certain temps. Veuillez patienter et ne pas relancer l'application pendant l'installation.",
+  updateDownloadedDetailManual: "L'application se fermera et ouvrira le programme d'installation téléchargé. Suivez les instructions du système pour terminer la mise à jour, puis rouvrez l'application.",
   updateClose: 'Fermer',
   updateAcknowledge: 'OK',
   updateLater: 'Mettre à jour plus tard',
@@ -862,6 +871,7 @@ export const fr = {
   updateAvailable: 'Nouvelle version disponible : {version}',
   updateDetail: "Une fois le téléchargement terminé, vous pouvez installer la mise à jour et redémarrer l'application.",
   installAndRestart: 'Installer et redémarrer',
+  openInstaller: "Ouvrir l'installateur",
   later: 'Plus tard',
   updateFailedTitle: 'Échec de la mise à jour',
   mandatoryTitle: 'Mettre à jour pour continuer',
@@ -1012,6 +1022,7 @@ export const de = {
   updateDownloadedTitle: 'Die Version {version} ist zur Installation bereit',
   updateDownloadedDetail: 'Die App wird während des Updates geschlossen und nach Abschluss automatisch wieder geöffnet.',
   updateDownloadedDetailWindows: 'Die App wird während des Updates vorübergehend geschlossen und nach Abschluss automatisch wieder geöffnet.\n\nDas Update kann einige Zeit dauern. Bitte warten Sie und starten Sie die App während der Installation nicht erneut.',
+  updateDownloadedDetailManual: 'Die App wird geschlossen und öffnet das heruntergeladene Installationspaket. Folgen Sie den Systemhinweisen, um das Update abzuschließen, und öffnen Sie die App anschließend erneut.',
   updateClose: 'Schließen',
   updateAcknowledge: 'OK',
   updateLater: 'Später aktualisieren',
@@ -1033,6 +1044,7 @@ export const de = {
   updateAvailable: 'Neue Version verfügbar: {version}',
   updateDetail: 'Sobald der Download abgeschlossen ist, können Sie das Update installieren und die App neu starten.',
   installAndRestart: 'Installieren und neu starten',
+  openInstaller: 'Installationspaket öffnen',
   later: 'Später',
   updateFailedTitle: 'Aktualisierung fehlgeschlagen',
   mandatoryTitle: 'Aktualisieren, um fortzufahren',
@@ -1183,6 +1195,7 @@ export const ru = {
   updateDownloadedTitle: 'Версия {version} готова к установке.',
   updateDownloadedDetail: 'Приложение закроется во время обновления и автоматически откроется после его завершения.',
   updateDownloadedDetailWindows: 'Приложение временно закроется во время обновления и автоматически откроется после его завершения.\n\nОбновление может занять некоторое время. Пожалуйста, подождите и не запускайте приложение снова во время установки.',
+  updateDownloadedDetailManual: 'Приложение закроется и откроет загруженный установочный пакет. Следуйте инструкциям системы для завершения обновления и откройте приложение снова.',
   updateClose: 'Закрыть',
   updateAcknowledge: 'OK',
   updateLater: 'Обновить позже',
@@ -1204,6 +1217,7 @@ export const ru = {
   updateAvailable: 'Доступна новая версия: {version}.',
   updateDetail: 'После завершения загрузки вы можете установить обновление и перезапустить приложение.',
   installAndRestart: 'Установить и перезапустить',
+  openInstaller: 'Открыть установщик',
   later: 'Позже',
   updateFailedTitle: 'Обновление не выполнено',
   mandatoryTitle: 'Обновите, чтобы продолжить',
@@ -1354,6 +1368,7 @@ export const pt = {
   updateDownloadedTitle: 'A versão {version} está pronta para instalação',
   updateDownloadedDetail: 'O aplicativo será fechado durante a atualização e reaberto automaticamente quando for concluída.',
   updateDownloadedDetailWindows: 'O aplicativo será fechado temporariamente durante a atualização e reaberto automaticamente quando for concluída.\n\nA atualização pode levar algum tempo. Aguarde e não inicie o aplicativo novamente durante a instalação.',
+  updateDownloadedDetailManual: 'O aplicativo será fechado e abrirá o pacote de instalação baixado. Siga as instruções do sistema para concluir a atualização e reabra o aplicativo.',
   updateClose: 'Fechar',
   updateAcknowledge: 'OK',
   updateLater: 'Atualizar mais tarde',
@@ -1375,6 +1390,7 @@ export const pt = {
   updateAvailable: 'Nova versão disponível: {version}',
   updateDetail: 'Assim que o download for concluído, você pode instalar a atualização e reiniciar o aplicativo.',
   installAndRestart: 'Instalar e reiniciar',
+  openInstaller: 'Abrir instalador',
   later: 'Mais tarde',
   updateFailedTitle: 'Falha na atualização',
   mandatoryTitle: 'Atualizar para continuar',
@@ -1458,15 +1474,21 @@ export function formatDesktopMessage(
  * @param messages - Selected Desktop dictionary.
  * @param version - Prepared update version, including any prerelease suffix.
  * @param platform - Operating system presenting the confirmation.
+ * @param manualInstaller - Whether installation opens a downloaded package (`.dmg`/`.deb`) instead of auto-restarting.
  * @returns The versioned title and installation guidance.
  */
 export function desktopUpdateReadyConfirmation(
   messages: DesktopMessages,
   version: string,
   platform: string,
+  manualInstaller = false,
 ): { message: string; detail: string } {
   return {
     message: formatDesktopMessage(messages.updateDownloadedTitle, { version }),
-    detail: platform === 'win32' ? messages.updateDownloadedDetailWindows : messages.updateDownloadedDetail,
+    detail: manualInstaller
+      ? messages.updateDownloadedDetailManual
+      : platform === 'win32'
+        ? messages.updateDownloadedDetailWindows
+        : messages.updateDownloadedDetail,
   }
 }

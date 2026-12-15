@@ -1,6 +1,6 @@
 import { SHIPPED_LOCALE_IDS } from '../../../scripts/shipped-locales.ts'
 import { describe, expect, it } from 'vitest'
-import { en, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale, ja, zh, es, fr, de, ru, pt } from '../src/locale.ts'
+import { desktopUpdateReadyConfirmation, en, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale, ja, zh, es, fr, de, ru, pt } from '../src/locale.ts'
 
 describe('desktop locale dictionaries', () => {
   it('uses the same concise Chinese configuration error in the toast and details', () => {
@@ -50,6 +50,17 @@ describe('desktop locale dictionaries', () => {
     expect(resolveDesktopStartupLocale(null, ['ja-JP']).id).toBe('ja')
     expect(resolveDesktopStartupLocale(null, []).id).toBe('en')
     expect(resolveDesktopStartupLocale('ja', ['zh-CN']).id).toBe('ja')
+  })
+
+  it('selects automatic restart or manual installer confirmation copy based on platform and installer mode', () => {
+    expect(desktopUpdateReadyConfirmation(en, '1.2.0', 'win32').detail).toBe(en.updateDownloadedDetailWindows)
+    expect(desktopUpdateReadyConfirmation(en, '1.2.0', 'darwin').detail).toBe(en.updateDownloadedDetail)
+    expect(desktopUpdateReadyConfirmation(en, '1.2.0', 'linux').detail).toBe(en.updateDownloadedDetail)
+    expect(desktopUpdateReadyConfirmation(en, '1.2.0', 'darwin', true).detail).toBe(en.updateDownloadedDetailManual)
+    expect(desktopUpdateReadyConfirmation(zh, '1.2.0', 'linux', true).detail).toBe(zh.updateDownloadedDetailManual)
+    expect(desktopUpdateReadyConfirmation(zh, '1.2.0', 'win32', true).detail).toBe(zh.updateDownloadedDetailManual)
+    expect(en.openInstaller).not.toBe('')
+    expect(zh.openInstaller).not.toBe('')
   })
 
 })

@@ -1,22 +1,22 @@
 /**
- * 网关源桌面更新：new-api 站点通过 `GET /api/status` 发布 Windows 安装包
- * 下载链接（`desktop_download_url_windows`），版本号由安装包文件名承载——
- * 文件名须遵循构建器的 `HeyBuddy-${version}-${os}-${arch}.${ext}` 产物命名。
- * 协调器按常规更新调度轮询该接口，仅在文件名中的版本高于当前运行时才提供
- * 该发布：仅链接变化绝不降级，也不向已安装该版本的用户重复推送。安装包以
- * 节流进度下载到应用数据目录，随后交由分离进程中的 Windows 安装器完成安装。
- * 它实现与 `DesktopUpdateCoordinator` 相同的接口，因此 `main.ts` 中的调度、
- * 确认弹窗、状态呈现与日志无需改动即可复用。
+ * 网关源桌面更新：new-api 站点通过 `GET /api/desktop/pre-release` 发布 6 个
+ * 平台（`win-x64`、`win7-x64`、`win7-ia32`、`mac-arm64`、`kylin-x64`、`kylin-arm64`）
+ * 的最新安装包元数据与直链。协调器按常规更新调度轮询该接口，仅在发布版本与
+ * 安装包文件名中的合法 SemVer 一致且高于当前运行时才提供更新：仅链接变化绝不
+ * 降级，也不向已安装该版本的用户重复推送。安装包以节流进度流式写入应用数据
+ * 目录并同步计算 SHA-256，完成后拉取同名 `.sha256` 文件做恒定时间摘要比对再
+ * 原子改名；Windows 经分离进程启动 NSIS 安装器并退出，macOS / 麒麟通过系统默认
+ * 处理程序打开 `.dmg` / `.deb` 安装包后退出。
  * @author logic
  * @date 2026-09-28
  * @module desktop/gateway-update
  */
 
 import { spawn } from 'node:child_process'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, open, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { app } from 'electron'
+import { app, shell } from 'electron'
 import { gt, valid } from 'semver'
 import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
@@ -33,8 +33,11 @@ export interface DesktopUpdateOperations {
   dispose(): void
 }
 
-/** Default deadline for one status request and for download inactivity. */
+/** Default deadline for one release/checksum request and for download inactivity. */
 export const GATEWAY_UPDATE_TIMEOUT_MS = 15_000
+
+/** Maximum accepted byte size for a sibling `.sha256` file. */
+const MAX_SHA256_BYTES = 4096
 
 /** Filename characters every platform forbids or mishandles, replaced with `_`. */
 const UNSAFE_FILENAME_RE = /[\u0000-\u001f<>:"/\\|?*]/g
@@ -42,26 +45,93 @@ const UNSAFE_FILENAME_RE = /[\u0000-\u001f<>:"/\\|?*]/g
 /** Longest installer basename kept, preserving the extension. */
 const MAX_FILENAME_LENGTH = 120
 
-/** Gateway Windows update channels mapped to `/api/status` fields and exe artifact names. */
-export type GatewayUpdateChannel = 'win-x64' | 'win7-x64' | 'win7-ia32'
+/** Supported HeyBuddy gateway update channels matching `GET /api/desktop/pre-release` platform IDs. */
+export type GatewayUpdateChannel =
+  | 'win-x64'
+  | 'win7-x64'
+  | 'win7-ia32'
+  | 'mac-arm64'
+  | 'kylin-x64'
+  | 'kylin-arm64'
 
-const CHANNEL_STATUS_FIELD: Record<GatewayUpdateChannel, string> = {
-  'win-x64': 'desktop_download_url_windows',
-  'win7-x64': 'desktop_download_url_win7_x64',
-  'win7-ia32': 'desktop_download_url_win7_ia32',
+interface GatewayChannelSpec {
+  readonly platform: 'win32' | 'darwin' | 'linux'
+  readonly format: 'exe' | 'dmg' | 'deb'
+  readonly extension: '.exe' | '.dmg' | '.deb'
+  readonly filenameRe: RegExp
 }
 
 /**
- * 构建器产物命名 `HeyBuddy-${version}-${channel}.exe`。版本段本身可能
- * 含 prerelease 连字符（如 `0.1.7-alpha.1`），因此按通道锚定结尾平台段，
- * 避免跨通道误识别。
- * @author logic
- * @date 2026-09-28
+ * 构建器产物命名契约：版本段可能含 prerelease 连字符（如 `1.1.0-rc.9`），
+ * 因此按通道锚定平台段、可选签名后缀（`-unsigned` / `-self-signed`）及扩展名，
+ * 避免跨通道或 `.blockmap` / `.sha256` 误识别。
  */
-const CHANNEL_ARTIFACT_FILENAME_RE: Record<GatewayUpdateChannel, RegExp> = {
-  'win-x64': /^HeyBuddy-(?<version>.+)-win-x64\.exe$/iu,
-  'win7-x64': /^HeyBuddy-(?<version>.+)-win7-x64\.exe$/iu,
-  'win7-ia32': /^HeyBuddy-(?<version>.+)-win7-ia32\.exe$/iu,
+const CHANNEL_SPECS: Record<GatewayUpdateChannel, GatewayChannelSpec> = {
+  'win-x64': {
+    platform: 'win32',
+    format: 'exe',
+    extension: '.exe',
+    filenameRe: /^HeyBuddy-(?<version>.+)-win-x64(?:-unsigned)?\.exe$/iu,
+  },
+  'win7-x64': {
+    platform: 'win32',
+    format: 'exe',
+    extension: '.exe',
+    filenameRe: /^HeyBuddy-(?<version>.+)-win7-x64(?:-unsigned)?\.exe$/iu,
+  },
+  'win7-ia32': {
+    platform: 'win32',
+    format: 'exe',
+    extension: '.exe',
+    filenameRe: /^HeyBuddy-(?<version>.+)-win7-ia32(?:-unsigned)?\.exe$/iu,
+  },
+  'mac-arm64': {
+    platform: 'darwin',
+    format: 'dmg',
+    extension: '.dmg',
+    filenameRe: /^HeyBuddy-(?<version>.+)-mac-arm64(?:-self-signed)?\.dmg$/iu,
+  },
+  'kylin-x64': {
+    platform: 'linux',
+    format: 'deb',
+    extension: '.deb',
+    filenameRe: /^HeyBuddy-(?<version>.+)-kylin-x64(?:-unsigned)?\.deb$/iu,
+  },
+  'kylin-arm64': {
+    platform: 'linux',
+    format: 'deb',
+    extension: '.deb',
+    filenameRe: /^HeyBuddy-(?<version>.+)-kylin-arm64(?:-unsigned)?\.deb$/iu,
+  },
+}
+
+function isGatewayUpdateChannel(value: string): value is GatewayUpdateChannel {
+  return Object.hasOwn(CHANNEL_SPECS, value)
+}
+
+/**
+ * Resolve the gateway update channel from packaged `dshDesktopTarget` metadata,
+ * falling back to `(platform, arch)` only when `target` is absent or empty.
+ * An explicit unsupported target (e.g. `mac-x64`) returns `undefined` without
+ * falling back to runtime platform/arch heuristics.
+ */
+export function resolveGatewayUpdateChannel(
+  target: string | undefined,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): GatewayUpdateChannel | undefined {
+  if (target !== undefined) {
+    const trimmed = target.trim()
+    if (trimmed !== '') {
+      return isGatewayUpdateChannel(trimmed) ? trimmed : undefined
+    }
+  }
+  if (platform === 'win32' && arch === 'x64') return 'win-x64'
+  if (platform === 'win32' && arch === 'ia32') return 'win7-ia32'
+  if (platform === 'darwin' && arch === 'arm64') return 'mac-arm64'
+  if (platform === 'linux' && arch === 'x64') return 'kylin-x64'
+  if (platform === 'linux' && arch === 'arm64') return 'kylin-arm64'
+  return undefined
 }
 
 /**
@@ -84,72 +154,135 @@ export function resolveGatewayUpdateOrigin(value: string | undefined): string | 
   return url.origin
 }
 
-/** One published Desktop release read from the gateway status endpoint. */
+/** One published Desktop release read from the gateway pre-release metadata endpoint. */
 export interface GatewayDesktopRelease {
   readonly version: string
-  readonly windowsUrl: string
+  readonly downloadUrl: string
+  readonly filename: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**
- * 在链路边界解析 `GET /api/status` 响应体：所选通道字段缺失或为空表示
- * 站点未向该通道发布任何更新；已发布的链接必须是不含凭据的 HTTP(S) 地址，
- * 且其文件名遵循本通道产物命名并承载一个合法 SemVer 版本。
+ * 在链路边界解析 `GET /api/desktop/pre-release` 响应体：未配置、目标平台缺失或
+ * 对应格式安装包不可用时返回 `undefined`（静默 `idle`）；已发布链接必须是不含
+ * 凭据的 HTTP(S) 地址，其解码后的文件名遵循本通道产物命名且承载与 `data.version`
+ * 一致的合法 SemVer 版本。
  * @param body - 解码后的 JSON 响应体。
- * @param channel - Windows 分发通道，缺省 `win-x64`。
- * @returns 已发布的更新，或 `undefined` 表示站点未发布任何更新。
- * @throws Error 当站点拒绝请求，或以无法解析版本的文件名描述一次发布。
- * @author logic
- * @date 2026-09-28
+ * @param channel - 桌面分发通道，缺省 `win-x64`。
+ * @returns 已发布的更新，或 `undefined` 表示当前通道暂无可用更新。
+ * @throws Error 当站点拒绝请求、结构非法或版本/文件名不满足契约。
  */
 export function parseGatewayDesktopRelease(
   body: unknown,
   channel: GatewayUpdateChannel = 'win-x64',
 ): GatewayDesktopRelease | undefined {
-  if (!isRecord(body)) throw new Error('gateway update: status response is not an object')
-  if (body.success === false) throw new Error('gateway update: status request was refused')
+  if (!isRecord(body)) throw new Error('gateway update: release response is not an object')
+  if (body.success === false) throw new Error('gateway update: release request was refused')
   const data = body.data
-  if (!isRecord(data)) throw new Error('gateway update: status response carries no data object')
-  const field = CHANNEL_STATUS_FIELD[channel]
-  const rawUrl = data[field]
-  if (typeof rawUrl !== 'string' || rawUrl === '') return undefined
+  if (!isRecord(data)) throw new Error('gateway update: release response carries no data object')
+  if (data.configured === false) return undefined
+  if (data.configured !== true) throw new Error('gateway update: release response has invalid configured flag')
+  if (!Array.isArray(data.platforms)) throw new Error('gateway update: release response carries no platforms list')
+
+  const rawReleaseVersion = typeof data.version === 'string' ? data.version.trim().replace(/^[vV]/u, '') : ''
+  if (rawReleaseVersion === '') throw new Error('gateway update: release response carries no version')
+  const normalizedReleaseVersion = valid(rawReleaseVersion)
+  if (normalizedReleaseVersion === null) {
+    throw new Error('gateway update: release version is not valid SemVer')
+  }
+
+  const spec = CHANNEL_SPECS[channel]
+  const platformEntry = data.platforms.find(item => isRecord(item) && item.id === channel)
+  if (platformEntry === undefined || !isRecord(platformEntry)) return undefined
+  if (!Array.isArray(platformEntry.files)) {
+    throw new Error(`gateway update: platform ${channel} carries no files list`)
+  }
+  const matchedFile = platformEntry.files.find(
+    item => isRecord(item) && item.format === spec.format && item.available === true,
+  )
+  if (matchedFile === undefined || !isRecord(matchedFile)) return undefined
+  const rawUrl = matchedFile.url
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') return undefined
+
   let url: URL
   try {
     url = new URL(rawUrl)
   } catch {
-    throw new Error(`gateway update: ${field} is not a URL`)
+    throw new Error(`gateway update: ${channel} download url is not a URL`)
   }
   if (url.username || url.password || !(url.protocol === 'https:' || url.protocol === 'http:')) {
-    throw new Error(`gateway update: ${field} must be an HTTP(S) URL without credentials`)
+    throw new Error(`gateway update: ${channel} download url must be an HTTP(S) URL without credentials`)
   }
+
   const segment = url.pathname.split('/').filter(part => part !== '').pop() ?? ''
-  // URL 路径段是百分号编码的，解码后才可能还原出产物名；解码失败的文件名同样
-  // 无法匹配产物命名，因此吞掉异常并保留原值，交由下方统一的错误路径处理。
+  // URL 路径段是百分号编码的，解码后才可能还原出产物名；解码失败保留原值交由下方统一报错。
   let basename = segment
   try { basename = decodeURIComponent(segment) } catch { /* 保留编码形式 */ }
-  const version = CHANNEL_ARTIFACT_FILENAME_RE[channel].exec(basename)?.groups?.['version']
-  if (version === undefined) {
+  const filenameVersion = spec.filenameRe.exec(basename)?.groups?.['version']
+  if (filenameVersion === undefined) {
     throw new Error('gateway update: installer filename carries no version')
   }
-  if (valid(version) === null) {
+  const normalizedFilenameVersion = valid(filenameVersion)
+  if (normalizedFilenameVersion === null) {
     throw new Error('gateway update: installer filename version is not valid SemVer')
   }
-  return { version, windowsUrl: url.toString() }
+  if (normalizedFilenameVersion !== normalizedReleaseVersion) {
+    throw new Error('gateway update: installer filename version does not match release version')
+  }
+
+  return {
+    version: normalizedReleaseVersion,
+    downloadUrl: url.toString(),
+    filename: basename,
+  }
+}
+
+/**
+ * Parse a companion `.sha256` document (`<64-hex>[  [*]<filename>]`),
+ * stripping optional UTF-8 BOM and validating single-line integrity plus
+ * optional basename agreement with the downloaded installer.
+ */
+export function parseGatewaySha256(content: string, expectedFilename: string): Buffer {
+  const cleaned = content.replace(/^\uFEFF/u, '')
+  const lines = cleaned.split(/\r?\n/u).map(line => line.trim()).filter(line => line !== '')
+  const [line] = lines
+  if (lines.length !== 1 || line === undefined) {
+    throw new Error('gateway update: checksum file must contain exactly one entry')
+  }
+  const match = /^([0-9a-f]{64})(?:[ \t]+\*?(.+))?$/iu.exec(line)
+  const hex = match?.[1]
+  if (match === null || hex === undefined) {
+    throw new Error('gateway update: checksum file has invalid SHA-256 format')
+  }
+  const digest = Buffer.from(hex.toLowerCase(), 'hex')
+  if (match[2] !== undefined) {
+    const recordedName = match[2].trim()
+    const recordedBasename = recordedName.split(/[/\\]/u).pop() ?? ''
+    if (recordedBasename !== expectedFilename) {
+      throw new Error(`gateway update: checksum filename mismatch (expected ${expectedFilename}, got ${recordedBasename})`)
+    }
+  }
+  return digest
+}
+
+/** Derive the sibling `.sha256` URL by appending `.sha256` to the installer URL path. */
+export function gatewaySha256Url(downloadUrl: string): string {
+  const url = new URL(downloadUrl)
+  url.pathname = `${url.pathname}.sha256`
+  return url.toString()
 }
 
 /**
  * 从下载链接推导安装包文件名，并对路径分隔符与平台禁用字符做净化。链接
  * 缺少末段时使用回退名，其形态与构建器产物命名一致，因此回退名同样能被
  * 版本解析重新识别。
- * @param url - 已发布的 Windows 安装包链接。
+ * @param url - 已发布的安装包链接。
  * @param version - 回退名使用的发布版本。
- * @param channel - Windows 分发通道，缺省 `win-x64`。
+ * @param channel - 桌面分发通道，缺省 `win-x64`。
  * @returns 非空的合法文件名。
- * @author logic
- * @date 2026-09-28
  */
 export function gatewayInstallerFilename(
   url: string,
@@ -157,14 +290,111 @@ export function gatewayInstallerFilename(
   channel: GatewayUpdateChannel = 'win-x64',
 ): string {
   const segment = new URL(url).pathname.split('/').filter(part => part !== '').pop() ?? ''
-  const base = segment.replace(UNSAFE_FILENAME_RE, '_').trim().replace(/^\.+/, '')
-  const fallback = `HeyBuddy-${version}-${channel}.exe`
+  let decoded = segment
+  try { decoded = decodeURIComponent(segment) } catch { /* 保留编码形式 */ }
+  const base = decoded.replace(UNSAFE_FILENAME_RE, '_').trim().replace(/^\.+/, '')
+  const fallback = `HeyBuddy-${version}-${channel}${CHANNEL_SPECS[channel].extension}`
   if (base === '') return fallback
   if (base.length <= MAX_FILENAME_LENGTH) return base
   const dot = base.lastIndexOf('.')
   const extension = dot > 0 ? base.slice(dot) : ''
   const keep = MAX_FILENAME_LENGTH - extension.length
   return keep > 0 ? `${base.slice(0, keep)}${extension}` : base.slice(0, MAX_FILENAME_LENGTH)
+}
+
+/** Create a Win7-safe TimeoutError recognized by `gatewayFailureMessage`. */
+function createTimeoutError(message = 'The operation was aborted due to timeout'): Error {
+  const error = new Error(message)
+  error.name = 'TimeoutError'
+  return error
+}
+
+function abortReasonToError(reason: unknown, fallback = 'gateway update: operation aborted'): Error {
+  if (reason instanceof Error) return reason
+  if (reason === undefined) return new Error(fallback)
+  return new Error(String(reason))
+}
+
+/** Build a manual AbortController linked to a timeout and optional parent signal (Win7-safe, no `AbortSignal.any`). */
+function createLinkedTimeoutAbort(
+  timeoutMs: number,
+  parent?: AbortSignal,
+): { controller: AbortController; cleanup: () => void } {
+  const controller = new AbortController()
+  if (parent?.aborted) {
+    controller.abort(abortReasonToError(parent.reason))
+    return { controller, cleanup: () => {} }
+  }
+  const onParentAbort = (): void => {
+    controller.abort(abortReasonToError(parent?.reason))
+  }
+  parent?.addEventListener('abort', onParentAbort, { once: true })
+  const timer = setTimeout(() => {
+    controller.abort(createTimeoutError())
+  }, timeoutMs)
+  return {
+    controller,
+    cleanup: () => {
+      clearTimeout(timer)
+      parent?.removeEventListener('abort', onParentAbort)
+    },
+  }
+}
+
+/** Race helper rejecting with the abort signal's reason when aborted; always call `cleanup()` in `finally`. */
+function createAbortRace(signal: AbortSignal): { promise: Promise<never>; cleanup: () => void } {
+  if (signal.aborted) {
+    const rejected = Promise.reject(abortReasonToError(signal.reason))
+    rejected.catch(() => undefined)
+    return { promise: rejected, cleanup: () => {} }
+  }
+  let onAbort: (() => void) | undefined
+  const promise = new Promise<never>((_, reject) => {
+    onAbort = () => { reject(abortReasonToError(signal.reason)) }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  return {
+    promise,
+    cleanup: () => {
+      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+    },
+  }
+}
+
+/** Stream-read a small UTF-8 response body under an abort/timeout signal and strict byte cap. */
+async function readBoundedText(response: Response, signal: AbortSignal, maxBytes: number): Promise<string> {
+  if (response.body === null) throw new Error('gateway update: checksum response has no body')
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    void response.body.cancel().catch(() => undefined)
+    throw new Error('gateway update: checksum response exceeds maximum size')
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+  const abortRace = createAbortRace(signal)
+  const iteration = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      totalBytes += value.byteLength
+      if (totalBytes > maxBytes) {
+        throw new Error('gateway update: checksum response exceeds maximum size')
+      }
+      chunks.push(value)
+    }
+  })()
+  iteration.catch(() => undefined)
+  try {
+    await Promise.race([iteration, abortRace.promise])
+  } catch (error) {
+    void reader.cancel().catch(() => undefined)
+    throw error
+  } finally {
+    abortRace.cleanup()
+    try { reader.releaseLock() } catch { /* pending cancel owns release */ }
+  }
+  return Buffer.concat(chunks).toString('utf8')
 }
 
 /** Network transport error carrying the underlying cause code for classification. */
@@ -181,30 +411,30 @@ function gatewayFailureMessage(error: unknown): string {
 
 /** Deployment inputs for one gateway-sourced update coordinator. */
 export interface GatewayUpdateCoordinatorOptions {
-  /** new-api gateway origin serving `/api/status`. */
+  /** new-api gateway origin serving `/api/desktop/pre-release`. */
   readonly origin: string
   /** Directory the downloaded installer is written to. */
   readonly downloadDir: string
-  /** Windows distribution channel selecting `/api/status` field and filename pattern (default `win-x64`). */
-  readonly channel?: GatewayUpdateChannel
-  /** Deadline for one status request and for download inactivity. */
+  /** Distribution channel selecting `/api/desktop/pre-release` platform entry and filename pattern. */
+  readonly channel?: GatewayUpdateChannel | undefined
+  /** Deadline for one release/checksum request and for download inactivity. */
   readonly timeoutMs?: number
-  /** Host platform; only `win32` consumes the Windows installer link. */
+  /** Host platform (`win32`, `darwin`, `linux`); defaults to `process.platform`. */
   readonly platform?: string
   /** Installed application version. */
   readonly currentVersion?: () => string
-  /** Gateway and installer HTTP client, replaceable at the test boundary. */
+  /** Gateway, installer, and checksum HTTP client, replaceable at the test boundary. */
   readonly fetchImpl?: GatewayUpdateFetch
-  /** Launches the downloaded installer, replaceable at the test boundary. */
-  readonly launchInstaller?: (installerPath: string) => void
-  /** Quits the application after the installer owns the process tree. */
+  /** Launches or opens the downloaded installer, replaceable at the test boundary. */
+  readonly launchInstaller?: (installerPath: string) => Promise<void> | void
+  /** Quits the application after the installer handoff succeeds. */
   readonly quit?: () => void
 }
 
 /**
- * Owns one gateway-published release until its download and installation
- * settle; operation joining, staleness guards, and disposal mirror
- * `DesktopUpdateCoordinator` so `main.ts` can select either source.
+ * Owns one gateway-published release until its download, SHA-256 verification,
+ * and installation settle; operation joining, staleness guards, and disposal
+ * mirror `DesktopUpdateCoordinator` so `main.ts` can select either source.
  */
 export class GatewayUpdateCoordinator {
   readonly revision = 0
@@ -215,6 +445,7 @@ export class GatewayUpdateCoordinator {
   private installerPath = ''
   private downloaded = false
   private disposed = false
+  private checkAbort: AbortController | undefined
   private downloadAbort: AbortController | undefined
   private checkOperation: Promise<DesktopUpdateState> | undefined
   private downloadOperation: Promise<DesktopUpdateState> | undefined
@@ -224,10 +455,10 @@ export class GatewayUpdateCoordinator {
   private readonly platform: string
   private readonly origin: string
   private readonly downloadDir: string
-  private readonly channel: GatewayUpdateChannel
+  private readonly channel: GatewayUpdateChannel | undefined
   private readonly currentVersion: () => string
   private readonly fetchImpl: GatewayUpdateFetch
-  private readonly launchInstaller: (installerPath: string) => void
+  private readonly launchInstaller: (installerPath: string) => Promise<void> | void
   private readonly quit: () => void
 
   /**
@@ -244,11 +475,18 @@ export class GatewayUpdateCoordinator {
     this.platform = options.platform ?? process.platform
     this.origin = options.origin
     this.downloadDir = options.downloadDir
-    this.channel = options.channel ?? 'win-x64'
+    this.channel = 'channel' in options ? options.channel : 'win-x64'
     this.currentVersion = options.currentVersion ?? (() => app.getVersion())
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
-    this.launchInstaller = options.launchInstaller ?? ((installerPath) => {
-      spawn(installerPath, [], { detached: true, stdio: 'ignore' }).unref()
+    this.launchInstaller = options.launchInstaller ?? (async (installerPath) => {
+      if (this.platform === 'win32') {
+        spawn(installerPath, [], { detached: true, stdio: 'ignore' }).unref()
+        return
+      }
+      const openError = await shell.openPath(installerPath)
+      if (openError !== '') {
+        throw new Error(`gateway update: failed to open installer: ${openError}`)
+      }
     })
     this.quit = options.quit ?? (() => { app.quit() })
   }
@@ -257,9 +495,9 @@ export class GatewayUpdateCoordinator {
   get state(): DesktopUpdateState { return this.current }
 
   /**
-   * Poll the gateway status endpoint without downloading, joining any current
-   * check; a published release is offered only when its version exceeds the
-   * running version, so a changed link never downgrades or re-offers.
+   * Poll the gateway pre-release endpoint without downloading, joining any
+   * current check; a published release is offered only when its version exceeds
+   * the running version, so a changed link never downgrades or re-offers.
    * @param manual - Whether a failed check must remain visible in the status indicator.
    * @returns The check result, including a silent automatic failure when applicable.
    */
@@ -292,7 +530,7 @@ export class GatewayUpdateCoordinator {
   }
 
   /**
-   * Launch a downloaded installer after a separate user confirmation.
+   * Launch or open a downloaded installer after a separate user confirmation.
    * @param version - Exact version displayed in the confirmation, never a renderer-selected URL.
    * @returns Installation handoff or a recoverable preparation error.
    */
@@ -305,7 +543,8 @@ export class GatewayUpdateCoordinator {
       try {
         if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version })
         this.assertLive()
-        this.launchInstaller(this.installerPath)
+        await this.launchInstaller(this.installerPath)
+        this.assertLive()
         this.quit()
         return this.current
       } catch (error) {
@@ -318,7 +557,8 @@ export class GatewayUpdateCoordinator {
   /** Prevent pending network operations from publishing into closed UI. */
   dispose(): void {
     this.disposed = true
-    this.downloadAbort?.abort()
+    this.checkAbort?.abort(new Error('desktop update: coordinator is disposed'))
+    this.downloadAbort?.abort(new Error('desktop update: coordinator is disposed'))
   }
 
   private assertLive(): void {
@@ -347,14 +587,30 @@ export class GatewayUpdateCoordinator {
   }
 
   private async doCheck(): Promise<DesktopUpdateState> {
+    let cleanupAbort: (() => void) | undefined
+    let cleanupRace: (() => void) | undefined
     try {
       this.assertLive()
-      if (this.platform !== 'win32') return this.setState({ phase: 'idle' })
-      const response = await this.fetchImpl(`${this.origin}/api/status`, {
-        method: 'GET', signal: AbortSignal.timeout(this.timeoutMs),
-      })
-      if (!response.ok) throw new Error(`gateway update: status request failed (HTTP ${String(response.status)})`)
-      const release = parseGatewayDesktopRelease(await response.json(), this.channel)
+      if (this.channel === undefined || CHANNEL_SPECS[this.channel].platform !== this.platform) {
+        return this.setState({ phase: 'idle' })
+      }
+      const { controller, cleanup } = createLinkedTimeoutAbort(this.timeoutMs)
+      cleanupAbort = cleanup
+      const abortRace = createAbortRace(controller.signal)
+      cleanupRace = abortRace.cleanup
+      this.checkAbort = controller
+      const request = (async () => {
+        const response = await this.fetchImpl(`${this.origin}/api/desktop/pre-release`, {
+          method: 'GET',
+          signal: controller.signal,
+        })
+        if (!response.ok) throw new Error(`gateway update: release request failed (HTTP ${String(response.status)})`)
+        return await response.json() as unknown
+      })()
+      request.catch(() => undefined)
+      const body = await Promise.race([request, abortRace.promise])
+      this.assertLive()
+      const release = parseGatewayDesktopRelease(body, this.channel)
       this.candidate = release !== undefined && gt(release.version, this.currentVersion()) ? release : undefined
       return this.setState(this.candidate === undefined
         ? { phase: 'idle' }
@@ -362,18 +618,26 @@ export class GatewayUpdateCoordinator {
     } catch (error) {
       this.candidate = undefined
       return this.setState(this.failure(error, 'check'))
+    } finally {
+      cleanupRace?.()
+      cleanupAbort?.()
+      this.checkAbort = undefined
     }
   }
 
   private async doDownload(release: GatewayDesktopRelease): Promise<DesktopUpdateState> {
-    const filename = gatewayInstallerFilename(release.windowsUrl, release.version, this.channel)
+    const channel = this.channel
+    if (channel === undefined) {
+      return this.setState(this.failure(new Error('gateway update: no update channel is configured'), 'download'))
+    }
+    const filename = gatewayInstallerFilename(release.downloadUrl, release.version, channel)
     const finalPath = join(this.downloadDir, filename)
     const partPath = join(this.downloadDir, `${filename}.${randomUUID()}.part`)
     this.setState({ phase: 'downloading', version: release.version, percent: 0 })
     const controller = new AbortController()
     this.downloadAbort = controller
     try {
-      const response = await this.fetchImpl(release.windowsUrl, { method: 'GET', signal: controller.signal })
+      const response = await this.fetchImpl(release.downloadUrl, { method: 'GET', signal: controller.signal })
       if (!response.ok) throw new Error(`gateway update: download request failed (HTTP ${String(response.status)})`)
       if (response.body === null) throw new Error('gateway update: download response has no body')
       const body = response.body
@@ -381,21 +645,18 @@ export class GatewayUpdateCoordinator {
       const total = Number.isFinite(declared) && declared > 0 ? declared : undefined
       await mkdir(this.downloadDir, { recursive: true })
       const handle = await open(partPath, 'wx')
+      const hash = createHash('sha256')
       let received = 0
       // The entry state already announces zero percent; repeated floors stay unpublishable.
       let published = 0
       const watchdog = new ChainWatchdog(this.timeoutMs, controller)
       // The fetch implementation owns body cancellation; racing the abort keeps
       // this coordinator's deadline effective even when a body ignores the signal.
-      const aborted = new Promise<never>((_, reject) => {
-        controller.signal.addEventListener('abort', () => {
-          const reason: unknown = controller.signal.reason
-          reject(reason instanceof Error ? reason : new Error(String(reason)))
-        }, { once: true })
-      })
+      const abortRace = createAbortRace(controller.signal)
       const iteration = (async () => {
         for await (const chunk of body) {
           watchdog.refresh()
+          hash.update(chunk)
           await handle.write(chunk)
           received += chunk.byteLength
           if (total !== undefined) {
@@ -410,15 +671,48 @@ export class GatewayUpdateCoordinator {
       // A late loop failure after the abort already won the race stays unobserved.
       iteration.catch(() => undefined)
       try {
-        await Promise.race([iteration, aborted])
-        this.setState({ phase: 'verifying', version: release.version })
+        await Promise.race([iteration, abortRace.promise])
       } finally {
         watchdog.stop()
+        abortRace.cleanup()
         await handle.close()
       }
+      if (controller.signal.aborted) {
+        throw abortReasonToError(controller.signal.reason)
+      }
+      this.assertLive()
       if (total !== undefined && received !== total) {
         throw new Error(`gateway update: download was truncated (${String(received)} of ${String(total)} bytes)`)
       }
+      if (published < 100) {
+        this.setState({ phase: 'verifying', version: release.version })
+      }
+
+      const shaAbort = createLinkedTimeoutAbort(this.timeoutMs, controller.signal)
+      const shaFetchRace = createAbortRace(shaAbort.controller.signal)
+      try {
+        const shaUrl = gatewaySha256Url(release.downloadUrl)
+        const shaFetch = this.fetchImpl(shaUrl, { method: 'GET', signal: shaAbort.controller.signal })
+        shaFetch.catch(() => undefined)
+        const shaResponse = await Promise.race([shaFetch, shaFetchRace.promise])
+        if (!shaResponse.ok) {
+          throw new Error(`gateway update: checksum request failed (HTTP ${String(shaResponse.status)})`)
+        }
+        const shaText = await readBoundedText(shaResponse, shaAbort.controller.signal, MAX_SHA256_BYTES)
+        const expectedDigest = parseGatewaySha256(shaText, release.filename)
+        const actualDigest = hash.digest()
+        if (actualDigest.length !== expectedDigest.length || !timingSafeEqual(actualDigest, expectedDigest)) {
+          throw new Error(`gateway update: checksum mismatch for ${release.filename}`)
+        }
+      } finally {
+        shaFetchRace.cleanup()
+        shaAbort.cleanup()
+      }
+
+      if (controller.signal.aborted) {
+        throw abortReasonToError(controller.signal.reason)
+      }
+      this.assertLive()
       await rename(partPath, finalPath)
       this.installerPath = finalPath
       this.downloaded = true
