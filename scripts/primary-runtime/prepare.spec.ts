@@ -22,6 +22,14 @@ import {
 } from './prepare.ts'
 import lock from './lock.json' with { type: 'json' }
 
+function win7WheelMetadata(): Record<string, Buffer> {
+  const versions = lock.targets['win7-ia32'].pythonPackages
+  return Object.fromEntries((['numpy', 'pandas'] as const).flatMap(name => [
+    [name + '/__init__.py', Buffer.from('')],
+    [name + '-' + versions[name] + '.dist-info/RECORD', Buffer.from(name + '/__init__.py,,\n')],
+  ]))
+}
+
 it('covers every SDK wheel target plus Windows 7 desktop targets with the shared interpreter lock', () => {
   const platforms = JSON.parse(readFileSync(new URL('../../python/sdk-runtime/platforms.json', import.meta.url), 'utf8')) as Record<string, unknown>
   const expected = [...Object.keys(platforms).map(target => target.replace('macos-', 'mac-')), 'win7-ia32', 'win7-x64'].sort()
@@ -195,7 +203,7 @@ it('resolves desktop aliases, target Python versions, ._pth patching, and Electr
     const cache = join(root, 'cache')
     mkdirSync(cache, { recursive: true })
     const fakePythonArchive = zipSync({ 'python.exe': Buffer.from('py'), 'python311._pth': Buffer.from('python311.zip\n.\n#import site\n') })
-    const fakeWheel = zipSync({ 'pkg.py': Buffer.from('ok = True\n') })
+    const fakeWheel = zipSync({ ...win7WheelMetadata(), 'pkg.py': Buffer.from('ok = True\n') })
     const pyHash = createHash('sha256').update(fakePythonArchive).digest('hex')
     const whlHash = createHash('sha256').update(fakeWheel).digest('hex')
     await writeFile(join(cache, pyHash), fakePythonArchive)
@@ -289,6 +297,7 @@ it('computes UCRT content digests, copies app-local UCRT DLLs, and injects them 
       'DLLs/sentinel.pyd': Buffer.from('pyd'),
     })
     const fakeWheel = zipSync({
+      ...win7WheelMetadata(),
       'pkg.py': Buffer.from('ok = True\n'),
       'pillow.libs/zlib.dll': Buffer.from('z'),
     })

@@ -171,8 +171,15 @@ function checkHtml() {
 
 let oaSidecar = false
 try {
-  const builtin = requireRuntime('node-addon-require-builtin')
-  assert.equal(typeof builtin.requireBuiltin('internal/modules/esm/loader').getOrInitializeCascadedLoader, 'function')
+  // Match the Desktop Host and app-boot resolver. Custom Electron builds can
+  // expose these APIs directly even when the native addon has no fingerprint.
+  assert.ok(process.execArgv.includes('--expose-internals'))
+  const loader = requireRuntime('internal/modules/esm/loader').getOrInitializeCascadedLoader()
+  assert.equal(typeof loader.resolveSync, 'function')
+  assert.equal(typeof requireRuntime('internal/modules/cjs/loader').Module._resolveFilename, 'function')
+  assert.equal(typeof requireRuntime('internal/modules/helpers').getCjsConditions, 'function')
+  assert.equal(typeof requireRuntime('internal/modules/esm/utils').getDefaultConditions, 'function')
+  assert.equal(typeof requireRuntime('internal/modules/esm/resolve').defaultResolve, 'function')
   checkPnpm()
   oaSidecar = checkOaSidecar()
   checkKoffi()

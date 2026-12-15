@@ -16,6 +16,7 @@ import {
   workspaceDependencyPaths,
   type PrimaryRuntimeManifest,
 } from '../../packages/skill/tool-workspace-dependencies/src/index.ts'
+import { prunePrimaryRuntimePythonTests } from './prune-python-tests.ts'
 import lock from './lock.json' with { type: 'json' }
 
 /** A locked interpreter and wheel target. */
@@ -422,6 +423,7 @@ export async function preparePrimaryRuntime(options: PreparePrimaryRuntimeOption
     for (const wheel of [...artifact.wheels, ...runtimeLock.wheels]) {
       await unpackPrimaryRuntimeWheel(await downloadPrimaryRuntimeAsset(wheel.url, wheel.sha256, paths.downloads), entries.pythonPackages)
     }
+    prunePrimaryRuntimePythonTests(entries.pythonPackages, pythonPackages)
     if (options.win7UcrtSource !== undefined) {
       const pythonRoot = join(dependencies, 'python')
       const pythonDlls = join(pythonRoot, 'DLLs')

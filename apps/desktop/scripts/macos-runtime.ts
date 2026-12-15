@@ -44,7 +44,7 @@ export async function signMacOSRuntime(
       const isNode = path === 'dependencies/node/bin/node'
       const isPython = /^dependencies\/python\/bin\/python(?:\d+(?:\.\d+)*)?$/u.test(path)
       const needsJit = isNode
-        || /^node_modules\/@deepseek-ai\/libreoffice-kit-darwin-(?:arm64|x64)\/bin\/libreoffice-kit$/u.test(path)
+        || /^node_modules\/@deepseek-ai\/libreoffice-kit-darwin-(?:arm64|x64)\/bin\/(?:dsoffice|libreoffice-kit)$/u.test(path)
       const entitlementsFile = isNode && arch === 'x64'
         ? 'node-x64-entitlements.plist' : 'jit-entitlements.plist'
       const entitlements = 'selfSigned' in expected && (needsJit || isPython)

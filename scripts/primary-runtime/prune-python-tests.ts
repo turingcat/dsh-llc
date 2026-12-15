@@ -23,11 +23,14 @@ function removeTestDirectories(root: string, directory: string): string[] {
 /**
  * Prune NumPy/pandas tests and their RECORD rows, preserving testing helpers and native extensions.
  * @param sitePackages - Staged site-packages directory containing the locked wheels.
+ * @param versions - Distribution versions pinned for this target.
  * @throws If a locked distribution's RECORD is missing or malformed.
  */
-export function prunePrimaryRuntimePythonTests(sitePackages: string): void {
+export function prunePrimaryRuntimePythonTests(
+  sitePackages: string, versions: Readonly<Record<string, string>> = lock.pythonPackages,
+): void {
   for (const name of ['numpy', 'pandas'] as const) {
-    const record = join(sitePackages, `${name}-${lock.pythonPackages[name]}.dist-info`, 'RECORD')
+    const record = join(sitePackages, `${name}-${versions[name]}.dist-info`, 'RECORD')
     const { data, errors } = Papa.parse<string[]>(readFileSync(record, 'utf8'), { delimiter: ',', skipEmptyLines: true })
     if (errors.length > 0 || data.length === 0
       || !data.every((row): row is [string, string, string] => row.length === 3 && Boolean(row[0]))) {
