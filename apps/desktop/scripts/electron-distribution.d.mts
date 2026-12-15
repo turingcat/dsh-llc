@@ -1,18 +1,18 @@
 /** Locked community Electron distribution (`Alex313031/electron-legacy`) supporting Win7 32/64, Win10, and Linux. */
 
 /** Default pinned community Electron version supporting Windows 7 ia32/x64, Win10, macOS, and Linux. */
-export const DESKTOP_ELECTRON_VERSION: '44.11.6'
+export const DESKTOP_ELECTRON_VERSION: '44.12.2'
 
-/** Default GitHub release mirror serving `electron-v44.11.6-<platform>-<arch>.zip`. */
+/** Default GitHub release mirror serving `electron-v44.12.2-<platform>-<arch>.zip`. */
 export const DESKTOP_ELECTRON_MIRROR: 'https://github.com/Alex313031/electron-legacy/releases/download/'
 
 /** Default `node-gyp` headers disturl matching `DESKTOP_ELECTRON_VERSION`. */
 export const DESKTOP_ELECTRON_HEADERS_DISTURL: 'https://thorium.rocks/electron-legacy/headers'
 
 /** Embedded Node.js version shipped inside `DESKTOP_ELECTRON_VERSION`. */
-export const DESKTOP_ELECTRON_NODE_VERSION: '24.22.3'
+export const DESKTOP_ELECTRON_NODE_VERSION: '24.23.0'
 
-/** Verified SHA-256 digests from `Alex313031/electron-legacy` `v44.11.6` `SHASUMS256.txt`. */
+/** Verified SHA-256 digests from `Alex313031/electron-legacy` `v44.12.2` `SHASUMS256.txt`. */
 export const DESKTOP_ELECTRON_ARCHIVE_SHA256: {
   readonly 'win32-ia32': string
   readonly 'win32-x64': string

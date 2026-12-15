@@ -5,25 +5,25 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 
 /** Default pinned community Electron version supporting Windows 7 ia32/x64, Win10, macOS, and Linux. */
-export const DESKTOP_ELECTRON_VERSION = '44.11.6'
+export const DESKTOP_ELECTRON_VERSION = '44.12.2'
 
-/** Default GitHub release mirror serving `electron-v44.11.6-<platform>-<arch>.zip`. */
+/** Default GitHub release mirror serving `electron-v44.12.2-<platform>-<arch>.zip`. */
 export const DESKTOP_ELECTRON_MIRROR = 'https://github.com/Alex313031/electron-legacy/releases/download/'
 
 /** Default `node-gyp` headers disturl matching `DESKTOP_ELECTRON_VERSION`. */
 export const DESKTOP_ELECTRON_HEADERS_DISTURL = 'https://thorium.rocks/electron-legacy/headers'
 
 /** Embedded Node.js version shipped inside `DESKTOP_ELECTRON_VERSION`. */
-export const DESKTOP_ELECTRON_NODE_VERSION = '24.22.3'
+export const DESKTOP_ELECTRON_NODE_VERSION = '24.23.0'
 
-/** Verified SHA-256 digests from `Alex313031/electron-legacy` `v44.11.6` `SHASUMS256.txt`. */
+/** Verified SHA-256 digests from `Alex313031/electron-legacy` `v44.12.2` `SHASUMS256.txt`. */
 export const DESKTOP_ELECTRON_ARCHIVE_SHA256 = {
-  'win32-ia32': 'd9a039996aafe48b5a8157ce73c6adb004fd4ce4cbf3049a975aaa51f154e988',
-  'win32-x64': 'c324827bdb9b9b23aa9cffa4891eea7422c0f43e3949800ae624696e3cb68a34',
-  'linux-x64': '0852ee34438a1f9590e1cd9641dcd7e81073f480eb540bb1f192838916e5fcde',
-  'linux-arm64': '8fdd6410c1cc6650caa007c179dfb7b895e12e63eb50493f4f5a62bc7d71be2b',
-  'darwin-arm64': 'f92c65506d697687d958ded5c1049272b664e032eb58e3b1f384cce3e3edbc1c',
-  'darwin-x64': 'd9458c5a75594fb2aac080b783cf7100290158b6ac9fbdb0e147cec3a591c81d',
+  'win32-ia32': 'b17200272c5dbdb5b80e15c7b4b68435c35573ceb3bc5b1369dafd9fa32501aa',
+  'win32-x64': 'b7d7d68fe43b3c1d88fd54e8c0dc2df5d4b4c8d08bcf66fefe9d7d27c819bda4',
+  'linux-x64': '4cd0f3ae7a1c95dde0320681628023804f56beed5b7d109c586964e267dc9936',
+  'linux-arm64': '909eb238381b193c2493f946989d629f9e3496ffbfb28114bbc62b0a2546169d',
+  'darwin-arm64': '5a4dc6de954dd767048159b8369aeb564e3fe35ffb688d0320094d791a0d187c',
+  'darwin-x64': '93516de570445a411835617d0737571d76c32b091918f6e37fbf3a6141ba88ca',
 }
 
 function normalizeMirror(raw) {

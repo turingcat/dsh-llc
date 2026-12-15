@@ -1,13 +1,15 @@
 /** Mandatory-update policy, independent of local business traffic and updater artifacts. */
 
 import { valid } from 'semver'
-import { platformClientHeaders, type AccountClientMetadata } from '@deepseek-ai/dsh-deepseek-account'
+import type { AccountClientMetadata } from '@deepseek-ai/dsh-deepseek-account'
+import { platformClientHeaders } from '@deepseek-ai/dsh-deepseek-account/client-metadata'
 
 /** Installed release identity; no field is supplied by a renderer. */
 export interface DesktopPolicyIdentity {
   readonly platform: 'win32' | 'darwin' | 'linux'
   readonly bundledDshVersion: string
   readonly arch: 'x64' | 'arm64' | 'ia32'
+  readonly channel?: 'nightly' | 'stable' | 'develop'
 }
 
 /**
@@ -140,6 +142,7 @@ function parsePolicy(body: unknown, ok: boolean, config: DesktopPolicyConfig): D
 export class DesktopMandatoryUpdatePolicy {
   private current: DesktopPolicyState = { blocking: false, checking: false }
   private pending: Promise<DesktopPolicyState> | undefined
+  private pendingChannel: DesktopPolicyIdentity['channel'] | undefined
   private controller: AbortController | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private disposed = false
@@ -148,7 +151,7 @@ export class DesktopMandatoryUpdatePolicy {
 
   /**
    * @param config - Resolved deployment settings.
-   * @param identity - Installed software identity, fixed for this application build.
+   * @param identity - Installed software identity; a channel getter may follow an explicit user selection.
    * @param publish - Receives policy changes without controlling downloads or existing tasks.
    * @param request - Anonymous Fetch or the dedicated test-authentication Session transport.
    * @param client - UI build version, language, and UTC offset, sampled for every check.
@@ -169,13 +172,13 @@ export class DesktopMandatoryUpdatePolicy {
   }
 
   /** Platform headers for one check; the calling UI's language and UTC offset are read now. */
-  private requestHeaders(): Record<string, string> {
+  private requestHeaders(channel: DesktopPolicyIdentity['channel']): Record<string, string> {
     const clientHeaders = this.identity.platform === 'linux'
       ? { ...platformClientHeaders(null, this.client()), 'x-client-platform': 'desktop-linux' }
       : platformClientHeaders(this.identity.platform, this.client())
     return {
       ...clientHeaders,
-      'x-client-arch': this.identity.arch, 'x-client-update-channel': 'nightly',
+      'x-client-arch': this.identity.arch, 'x-client-update-channel': channel ?? 'nightly',
       'x-client-bundled-dsh-version': this.identity.bundledDshVersion,
     }
   }
@@ -191,9 +194,12 @@ export class DesktopMandatoryUpdatePolicy {
    */
   check(scenario: string, manual = false): Promise<DesktopPolicyState> {
     if (this.disposed) return Promise.reject(new Error('desktop policy: disposed'))
-    if (this.pending !== undefined) return this.pending
+    if (this.pending !== undefined) return this.pendingChannel === this.identity.channel
+      ? this.pending : this.pending.then(() => this.check(scenario, true))
     if (!manual && Date.now() < this.nextCheck) return Promise.resolve(this.current)
     clearTimeout(this.timer)
+    const channel = this.identity.channel
+    this.pendingChannel = channel
     this.pending = Promise.resolve().then(async () => {
       if (this.disposed) return this.current
       const controller = new AbortController()
@@ -203,7 +209,7 @@ export class DesktopMandatoryUpdatePolicy {
       try {
         const url = new URL('/api/v0/check_client_update', this.config.origin)
         url.searchParams.set('scenario', scenario)
-        const response = await this.request(url, { headers: this.requestHeaders(), signal: controller.signal,
+        const response = await this.request(url, { headers: this.requestHeaders(channel), signal: controller.signal,
           credentials: this.config.authentication === 'feishu-test' ? 'include' : 'omit', cache: 'no-store', redirect: 'error' })
         const body: unknown = await response.json()
         if (this.config.authentication === 'feishu-test' && response.status === 401

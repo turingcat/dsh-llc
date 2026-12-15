@@ -135,7 +135,7 @@ export function patchEmbedPythonPth(pythonDir: string): void {
  * @param cache - Download cache directory.
  * @returns Verified local archive path.
  */
-export async function downloadPrimaryRuntimeAsset(url: string, sha256: string, cache: string): Promise<string> {
+export async function downloadPrimaryRuntimeAsset(url: string, sha256: string, cache: string, algorithm: 'sha256' | 'sha512' = 'sha256'): Promise<string> {
   const destination = join(cache, sha256)
   let bytes: Buffer
   try { bytes = readFileSync(destination) } catch (error) {
@@ -144,9 +144,38 @@ export async function downloadPrimaryRuntimeAsset(url: string, sha256: string, c
     if (!response.ok) throw new Error(`primary runtime download: ${String(response.status)} ${url}`)
     bytes = Buffer.from(await response.arrayBuffer())
   }
-  if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error(`primary runtime download: checksum mismatch for ${url}`)
+  if (createHash(algorithm).update(bytes).digest('hex') !== sha256) throw new Error(`primary runtime download: checksum mismatch for ${url}`)
   writeFileSync(destination, bytes)
   return destination
+}
+
+/** Pinned npm tarball, without dependency resolution or lifecycle scripts. */
+export interface RuntimeNpmArchive {
+  /** Exact published package name. */
+  readonly name: string
+  /** Exact published version. */
+  readonly version: string
+  /** Registry tarball URL. */
+  readonly url: string
+  /** npm SHA-512 integrity. */
+  readonly integrity: string
+}
+
+/**
+ * Download and unpack one locked npm package without running its scripts.
+ * @param artifact - Published tarball identity and integrity.
+ * @param destination - Empty package directory.
+ * @param cache - Verified archive cache.
+ * @returns Resolves after package identity validation.
+ */
+export async function downloadRuntimeNpmPackage(artifact: RuntimeNpmArchive, destination: string, cache: string): Promise<void> {
+  if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(artifact.integrity)) throw new Error(`runtime download: invalid integrity for ${artifact.name}`)
+  const checksum = Buffer.from(artifact.integrity.slice(7), 'base64').toString('hex')
+  const archive = await downloadPrimaryRuntimeAsset(artifact.url, checksum, cache, 'sha512')
+  mkdirSync(destination, { recursive: true })
+  await extractTar({ file: archive, cwd: destination, strip: 1 })
+  const installed = JSON.parse(readFileSync(join(destination, 'package.json'), 'utf8')) as { name?: string; version?: string }
+  if (installed.name !== artifact.name || installed.version !== artifact.version) throw new Error(`runtime download: package identity mismatch for ${artifact.name}`)
 }
 
 async function pythonArchive(target: PrimaryRuntimeTarget, cache: string, runtimeLock: typeof lock = lock): Promise<string> {

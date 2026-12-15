@@ -101,6 +101,7 @@ describe('desktop package-set selection', () => {
     const files = [
       'package/lib/index.js',
       'package/lib/cli.js',
+      'package/cordis.patch.yml',
     ]
     expect(() => {
       assertDesktopHostPackageFiles(files)
@@ -147,6 +148,7 @@ describe('desktop package-set selection', () => {
       writeTgz(join(requiredDir, 'host.tgz'), {
         'package.json': JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version: '1.0.0' }),
         'lib/index.js': '',
+        'cordis.patch.yml': '[]',
         'lib/cli.js': '',
       })
       prepareDesktopPackageSet([requiredDir], outputDir, {

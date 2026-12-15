@@ -1,7 +1,8 @@
+import { useCallback } from 'react'
 /** The About dialog: the product/version face, then the bundled release notes. */
 import { useEffect, useState } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { CHANGELOG, CHANGELOG_VIEW_LIMIT, type ChangelogEntry } from './changelog.ts'
 import { resolveCurrentVersion } from './current-version.ts'
 import css from './AboutDialog.module.css'
@@ -32,6 +33,8 @@ export interface AboutDialogProps {
  */
 export function AboutDialog({ open, onClose, t, resolveNotes }: AboutDialogProps) {
   const [face, setFace] = useState<AboutFace>('about')
+  const showAbout = useCallback(() => { setFace('about') }, [])
+  const showNotes = useCallback(() => { setFace('notes') }, [])
   // Reopening always shows the product face first.
   useEffect(() => { if (open) setFace('about') }, [open])
   const version = resolveCurrentVersion()
@@ -46,8 +49,8 @@ export function AboutDialog({ open, onClose, t, resolveNotes }: AboutDialogProps
         ? { description: t('general.currentVersion', { version }) }
         : {})}
       footer={face === 'about'
-        ? <Button variant="primary" onClick={() => { setFace('notes') }}>{t('about.notes.open')}</Button>
-        : <Button onClick={() => { setFace('about') }}>{t('about.notes.back')}</Button>}
+        ? <Button variant="primary" onClick={showNotes}>{t('about.notes.open')}</Button>
+        : <Button onClick={showAbout}>{t('about.notes.back')}</Button>}
     >
       {face === 'notes' && (
         <div className={css.notes}>

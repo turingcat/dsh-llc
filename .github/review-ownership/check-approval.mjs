@@ -4,15 +4,22 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
-import { productionOwnership, LOGIN } from './blame-ownership.mjs'
-import { authorCreditPoints, countMergedAuthorPulls } from './author-weight.mjs'
+import { productionOwnership, LOGIN, purgeWriteCredentials } from './blame-ownership.mjs'
+import { FIXED_AUTHOR_POINTS, authorCreditPoints, countMergedAuthorPulls } from './author-weight.mjs'
+import { compileProductApprovalGlobs, productApprovalScope } from './product-approval.mjs'
 
 const API_VERSION = '2026-03-10'
 const MAX_PULL_REQUEST_RECORDS = 3_000
 const PAGE_SIZE = 100
-const STATUS_CONTEXT = 'weighted approval'
+export const PUBLISHER_LOGIN = 'deepseek-ai-harness'
+export const PUBLISHER_USER_ID = 359_032_549
+/** Dedicated comment App account, excluded from scoring and delegation. */
+export const APPROVAL_BOT_USER_ID = 345_756_341
+/** Login used to reject delegation to the App when a command has no recipient ID. */
+export const APPROVAL_BOT_LOGIN = 'dsh-weighted-approval[bot]'
 const WRITABLE_PERMISSIONS = new Set(['admin', 'write'])
 const REVIEW_STATES = new Set(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING'])
+const TEAM_SLUG = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/u
 
 class GitHubApiError extends Error {
   constructor(message, status) {
@@ -23,16 +30,16 @@ class GitHubApiError extends Error {
 }
 
 /**
- * Parse the approval score policy.
+ * Parse the approval score policy and declarative Product Approval path globs.
  * @param {string} source Approval policy JSON.
- * @returns {{requiredPoints: number, defaultPoints: number, reviewerPoints: Map<string, number>}} Validated policy.
+ * @returns {{requiredPoints: number, defaultPoints: number, reviewerPoints: Map<string, number>, productApprovalPaths: string[]}} Validated policy.
  */
 export function parseApprovalPolicy(source) {
   const value = JSON.parse(source)
   if (!isRecord(value)) throw new Error('approval policy must be an object')
   const fields = Object.keys(value).sort()
-  if (fields.join(',') !== 'defaultPoints,requiredPoints,reviewerPoints') {
-    throw new Error('approval policy must contain only defaultPoints, requiredPoints, and reviewerPoints')
+  if (fields.join(',') !== 'defaultPoints,productApprovalPaths,requiredPoints,reviewerPoints') {
+    throw new Error('approval policy must contain only defaultPoints, productApprovalPaths, requiredPoints, and reviewerPoints')
   }
   const requiredPoints = positiveInteger(value.requiredPoints, 'requiredPoints')
   const defaultPoints = positiveInteger(value.defaultPoints, 'defaultPoints')
@@ -44,7 +51,57 @@ export function parseApprovalPolicy(source) {
     if (reviewerPoints.has(key)) throw new Error(`duplicate approval policy reviewer @${login}`)
     reviewerPoints.set(key, positiveInteger(pointsValue, `reviewerPoints.${login}`))
   }
-  return { requiredPoints, defaultPoints, reviewerPoints }
+  compileProductApprovalGlobs(value.productApprovalPaths)
+  return { requiredPoints, defaultPoints, reviewerPoints, productApprovalPaths: [...value.productApprovalPaths] }
+}
+
+/**
+ * Parse the `DSH_PRODUCT_APPROVAL_TEAM` repository variable naming the Product Approvers team slug.
+ * An unset or blank value returns null (Product Approval gate disabled); any non-blank value is validated strictly.
+ * @param {string | undefined} source Raw repository variable value.
+ * @returns {string | null} Validated GitHub team slug, or null when unset/blank.
+ */
+export function parseProductApprovalTeam(source) {
+  if (source === undefined) return null
+  if (typeof source !== 'string') throw new Error('DSH_PRODUCT_APPROVAL_TEAM must be a string')
+  const trimmed = source.trim()
+  if (trimmed === '') return null
+  if (!TEAM_SLUG.test(trimmed)) {
+    throw new Error(`DSH_PRODUCT_APPROVAL_TEAM must be a valid GitHub team slug, not ${JSON.stringify(source)}`)
+  }
+  return trimmed
+}
+
+/**
+ * Fetch eligible Product Approver logins dynamically from an organization GitHub team.
+ * @param {((path: string, options?: {method?: string, body?: unknown}) => Promise<unknown>) | undefined} teamApi Organization-members read API caller.
+ * @param {string} repository Owner/name repository identifier.
+ * @param {string} teamSlug Validated organization team slug.
+ * @returns {Promise<Map<string, string>>} Lowercase-keyed eligible team member logins.
+ */
+export async function listProductApprovers(teamApi, repository, teamSlug) {
+  const [owner] = repository.split('/')
+  if (typeof teamApi !== 'function') {
+    throw new Error(`TEAM_READ_TOKEN is not set; reading @${owner}/${teamSlug} members requires Organization Members (read) on the approval App`)
+  }
+  const members = await listRecords(
+    teamApi,
+    `/orgs/${encodeURIComponent(owner)}/teams/${encodeURIComponent(teamSlug)}/members`,
+    `team @${owner}/${teamSlug} members`,
+  )
+  const productApprovers = new Map()
+  for (const member of members) {
+    if (!isRecord(member)) throw new Error(`team @${owner}/${teamSlug} member is not an object`)
+    accountId(member, 'team member')
+    const login = validateLogin(member.login, 'team member')
+    const key = login.toLowerCase()
+    if (key === PUBLISHER_LOGIN || key === APPROVAL_BOT_LOGIN) continue
+    productApprovers.set(key, login)
+  }
+  if (productApprovers.size === 0) {
+    throw new Error(`team @${owner}/${teamSlug} has no eligible members`)
+  }
+  return productApprovers
 }
 
 /**
@@ -60,6 +117,7 @@ export function effectiveReviewDecisions(reviews) {
     if (!isRecord(review.user) || typeof review.user.login !== 'string') {
       throw new Error('pull-request review has no reviewer login')
     }
+    accountId(review.user, 'pull-request reviewer')
     const login = validateLogin(review.user.login, 'pull-request reviewer')
     if (typeof review.state !== 'string' || !REVIEW_STATES.has(review.state.toUpperCase())) {
       throw new Error(`pull-request review by @${login} has an invalid state`)
@@ -81,7 +139,7 @@ export function effectiveReviewDecisions(reviews) {
  * @returns {(path: string, options?: {method?: string, body?: unknown}) => Promise<unknown>} API caller.
  */
 export function createGitHubApi({ token, apiUrl = 'https://api.github.com', fetchImpl = globalThis.fetch }) {
-  if (!token) throw new Error('GITHUB_TOKEN is not set')
+  if (typeof token !== 'string' || token.length === 0) throw new Error('GitHub API token is not set')
   if (typeof fetchImpl !== 'function') throw new Error('fetch is unavailable')
   const root = apiUrl.replace(/\/+$/u, '')
   return async (path, { method = 'GET', body } = {}) => {
@@ -138,6 +196,7 @@ async function delegationCommands(api, comments) {
     if (!isRecord(comment)) throw new Error('pull-request comment is not an object')
     if (comment.user === null) continue
     if (typeof comment.body !== 'string') throw new Error('pull-request comment has no body')
+    accountId(comment.user, 'delegation author')
     const match = /^\/delegate @([^\s]+)$/u.exec(comment.body.trim())
     if (!match || !LOGIN.test(match[1])) continue
     const login = validateLogin(comment.user?.login, 'delegation author')
@@ -206,69 +265,103 @@ function timestamp(value, subject) {
   return time
 }
 
-/**
- * Evaluate approval points from current reviews and repository permissions.
- * @param {{event: unknown, policySource: string, api: (path: string, options?: {method?: string, body?: unknown}) => Promise<unknown>, getOwnership?: typeof productionOwnership, getMergedCount?: typeof countMergedAuthorPulls}} options Runtime inputs.
- * @returns {Promise<{pull: {repository: string, number: number, headSha: string}, state: 'pending' | 'success', description: string, points: number, authorCredit: {mergedCount: number, points: number} | null, requiredPoints: number, approvals: Array<{login: string, points: number, delegatedTo?: string, ownership?: {ownedLines: number, totalLines: number}}>, delegations: Array<{login: string, delegatedTo: string, commentId: number, reviewIds: number[], approved: boolean}>, blockers: string[], ignoredReviewers: string[]}>} Approval decision and status payload fields; approval login owns the points, delegatedTo supplies its decision, delegations contains eligible active commands and their superseded decision review IDs, and null author credit means history was not evaluated.
- */
-export async function evaluateApproval({ event, policySource, api, getOwnership = productionOwnership, getMergedCount = countMergedAuthorPulls }) {
-  const pull = pullRequestFromEvent(event)
-  const policy = parseApprovalPolicy(policySource)
-  if (pull.draft) {
-    return approvalResult(pull, policy.requiredPoints, [], [], [], 'pending', 'draft pull request')
-  }
+const eligibleAuthor = record => !isPublisherAuthored(record) && record?.user?.id !== APPROVAL_BOT_USER_ID
 
-  const reviews = await listPullRequestReviews(api, pull.repository, pull.number)
-  const decisions = effectiveReviewDecisions(reviews)
+async function readCommands(pull, readApi) {
+  const comments = await listRecords(readApi, `/repos/${pull.repository}/issues/${pull.number}/comments`, 'pull-request comments')
+  return delegationCommands(readApi, comments.filter(eligibleAuthor))
+}
+
+async function resolveReviewState(pull, readApi, reviews, commands) {
+  const reviewerReviews = reviews.filter(eligibleAuthor)
+  const decisions = effectiveReviewDecisions(reviewerReviews)
     .filter(({ login }) => login.toLowerCase() !== pull.author.toLowerCase())
-  const comments = await listRecords(api, `/repos/${pull.repository}/issues/${pull.number}/comments`, 'pull-request comments')
-  const commands = await delegationCommands(api, comments)
   const participants = new Map(decisions.map(({ login }) => [login.toLowerCase(), login]))
   for (const { login, delegate } of commands) {
     participants.set(login.toLowerCase(), participants.get(login.toLowerCase()) ?? login)
     participants.set(delegate.toLowerCase(), participants.get(delegate.toLowerCase()) ?? delegate)
   }
   participants.delete(pull.author.toLowerCase())
+  participants.delete(PUBLISHER_LOGIN)
+  participants.delete(APPROVAL_BOT_LOGIN)
   const writers = new Set()
   const ignoredReviewers = []
   for (const [key, login] of participants) {
-    const permission = await reviewerPermission(api, pull.repository, login)
+    const permission = await reviewerPermission(readApi, pull.repository, login)
     if (WRITABLE_PERMISSIONS.has(permission)) writers.add(key)
     else ignoredReviewers.push(login)
   }
-  const delegations = effectiveDelegations(commands, reviews, writers)
+  const delegations = effectiveDelegations(commands, reviewerReviews, writers)
   const approvals = []
   const activeDelegations = []
   const blockers = decisions.filter(({ login, state }) => writers.has(login.toLowerCase()) && state === 'CHANGES_REQUESTED')
     .map(({ login }) => login)
   const approved = new Set(decisions.filter(({ state }) => state === 'APPROVED').map(({ login }) => login.toLowerCase()))
+  const directApprovals = []
   for (const key of writers) {
     const delegation = delegations.get(key)
     const target = delegation?.delegate
     const delegatedTo = writers.has(target) ? target : undefined
     if (delegatedTo) activeDelegations.push({
       login: participants.get(key), delegatedTo: participants.get(delegatedTo), commentId: delegation.commentId, approved: approved.has(delegatedTo),
-      reviewIds: reviews.filter(review => review.user?.login.toLowerCase() === key
+      reviewIds: reviewerReviews.filter(review => review.user?.login.toLowerCase() === key
         && ['APPROVED', 'CHANGES_REQUESTED'].includes(review.state.toUpperCase()))
         .map(review => positiveInteger(review.id, 'delegated review ID')),
     })
+    if (!delegatedTo && approved.has(key)) directApprovals.push(participants.get(key))
     if (!approved.has(delegatedTo ?? key)) continue
     approvals.push({
       login: participants.get(key),
-      points: policy.reviewerPoints.get(key) ?? policy.defaultPoints,
       ...(delegatedTo ? { delegatedTo: participants.get(delegatedTo) } : {}),
     })
   }
+  directApprovals.sort((left, right) => left.localeCompare(right, 'en'))
+  return { approvals, directApprovals, delegations: activeDelegations, blockers, ignoredReviewers }
+}
+
+/**
+ * Evaluate approval points and diff-aware Product Approval from current reviews and repository permissions.
+ * @param {{event: unknown, policySource: string, productApprovalTeamSource?: string, readApi: (path: string, options?: {method?: string, body?: unknown}) => Promise<unknown>, teamApi?: (path: string, options?: {method?: string, body?: unknown}) => Promise<unknown>, getOwnership?: typeof productionOwnership, getMergedCount?: typeof countMergedAuthorPulls, getProductApproval?: typeof productApprovalScope}} options Runtime inputs; readApi performs every repository read with the read-only installation token, and teamApi reads organization team members with Organization Members (read).
+ * @returns {Promise<{pull: {repository: string, number: number, headSha: string}, state: 'pending' | 'success', points: number, authorCredit: {mergedCount: number | null, points: number} | null, requiredPoints: number, approvals: Array<{login: string, points: number, delegatedTo?: string, ownership?: {ownedLines: number, totalLines: number}}>, delegations: Array<{login: string, delegatedTo: string, commentId: number, reviewIds: number[], approved: boolean}>, blockers: string[], ignoredReviewers: string[], productApproval: {team: string, required: boolean | null, satisfied: boolean, approvers: string[], files: string[]} | null}>} Approval decision; approval login owns the points, delegatedTo supplies its decision, delegations contains eligible active commands and their superseded decision review IDs, null author credit means credit was not evaluated, null mergedCount means fixed author points, and null productApproval means draft evaluation or unset DSH_PRODUCT_APPROVAL_TEAM skipped the Product Approval gate.
+ */
+export async function evaluateApproval({
+  event,
+  policySource,
+  productApprovalTeamSource,
+  readApi,
+  teamApi,
+  getOwnership = productionOwnership,
+  getMergedCount = countMergedAuthorPulls,
+  getProductApproval = productApprovalScope,
+}) {
+  const pull = pullRequestFromEvent(event)
+  const policy = parseApprovalPolicy(policySource)
+  const productApprovalTeam = parseProductApprovalTeam(productApprovalTeamSource)
+  if (pull.draft) {
+    return approvalResult(pull, policy.requiredPoints, [], [], [], 'pending')
+  }
+
+  const reviews = await listPullRequestReviews(readApi, pull.repository, pull.number)
+  const commands = await readCommands(pull, readApi)
+  const {
+    approvals,
+    directApprovals,
+    delegations: activeDelegations,
+    blockers,
+    ignoredReviewers,
+  } = await resolveReviewState(pull, readApi, reviews, commands)
+  for (const approval of approvals) approval.points = policy.reviewerPoints.get(approval.login.toLowerCase()) ?? policy.defaultPoints
   let authorCredit = null
   const reviewerPoints = approvals.reduce((sum, approval) => sum + approval.points, 0)
   if (blockers.length === 0 && reviewerPoints < policy.requiredPoints) {
-    const mergedCount = await getMergedCount(pull, api)
-    authorCredit = { mergedCount, points: authorCreditPoints(mergedCount) }
+    const fixedPoints = FIXED_AUTHOR_POINTS.get(pull.author.toLowerCase())
+    const mergedCount = fixedPoints === undefined ? await getMergedCount(pull, readApi) : null
+    authorCredit = { mergedCount, points: fixedPoints ?? authorCreditPoints(mergedCount) }
   }
   const pointsBeforeOwnership = reviewerPoints + (authorCredit?.points ?? 0)
   if (blockers.length === 0 && pointsBeforeOwnership < policy.requiredPoints
     && approvals.some(approval => approval.points === policy.defaultPoints)) {
-    const ownership = await getOwnership(pull, api)
+    const ownership = await getOwnership(pull, readApi)
     for (const approval of approvals) {
       if (approval.points !== policy.defaultPoints) continue
       const ownedLines = ownership.reviewerLines[approval.login.toLowerCase()] ?? 0
@@ -285,12 +378,30 @@ export async function evaluateApproval({ event, policySource, api, getOwnership 
     if (!Number.isFinite(next) || next > Number.MAX_SAFE_INTEGER) throw new Error('approval points must be finite and at most Number.MAX_SAFE_INTEGER')
     return next
   }, authorCredit?.points ?? 0)
-  if (blockers.length > 0) {
-    return approvalResult(pull, policy.requiredPoints, approvals, blockers, ignoredReviewers, 'pending',
-      `${blockers.length} blocking change request${blockers.length === 1 ? '' : 's'}`, authorCredit, activeDelegations)
+  let productApproval = null
+  if (productApprovalTeam !== null) {
+    const productApprovers = await listProductApprovers(teamApi, pull.repository, productApprovalTeam)
+    const productApproversApproved = directApprovals.filter(login => productApprovers.has(login.toLowerCase()))
+    if (productApproversApproved.length > 0) {
+      productApproval = { team: productApprovalTeam, required: null, satisfied: true, approvers: productApproversApproved, files: [] }
+    } else {
+      const scope = await getProductApproval(pull, readApi, { patterns: policy.productApprovalPaths })
+      if (!isRecord(scope) || !Array.isArray(scope.files) || scope.files.some(file => typeof file !== 'string' || file.length === 0)) {
+        throw new Error('product approval scope must return a files array of non-empty paths')
+      }
+      const files = [...new Set(scope.files)].sort((left, right) => left.localeCompare(right, 'en'))
+      productApproval = {
+        team: productApprovalTeam,
+        required: files.length > 0,
+        satisfied: files.length === 0,
+        approvers: [],
+        files,
+      }
+    }
   }
   // Tolerate floating-point addition error without rounding approval scores.
-  const state = points + 1e-12 >= policy.requiredPoints ? 'success' : 'pending'
+  const productSatisfied = productApproval === null || productApproval.satisfied
+  const state = blockers.length === 0 && points + 1e-12 >= policy.requiredPoints && productSatisfied ? 'success' : 'pending'
   return approvalResult(
     pull,
     policy.requiredPoints,
@@ -298,69 +409,52 @@ export async function evaluateApproval({ event, policySource, api, getOwnership 
     blockers,
     ignoredReviewers,
     state,
-    `${Number(points.toFixed(3))}/${policy.requiredPoints} approval points${authorCredit ? ` (author ${authorCredit.points})` : ''}`,
     authorCredit,
     activeDelegations,
+    productApproval,
   )
 }
 
-/**
- * Evaluate and publish the required commit status, publishing an error status when evaluation fails.
- * @param {{event: unknown, policySource: string, api: (path: string, options?: {method?: string, body?: unknown}) => Promise<unknown>, runUrl: string, write?: (line: string) => void, getOwnership?: typeof productionOwnership, getMergedCount?: typeof countMergedAuthorPulls}} options Runtime inputs.
- * @returns {Promise<Awaited<ReturnType<typeof evaluateApproval>>>} Published approval decision.
- */
-export async function runApprovalCheck({ event, policySource, api, runUrl, getOwnership = productionOwnership, getMergedCount = countMergedAuthorPulls, write = line => process.stdout.write(`${line}\n`) }) {
-  const pull = pullRequestFromEvent(event)
-  await publishStatus(api, pull, 'pending', 'Evaluating approval points.', runUrl)
-  let result
-  try {
-    result = await evaluateApproval({ event, policySource, api, getOwnership, getMergedCount })
-    for (const delegation of result.delegations) {
-      for (const reviewId of delegation.reviewIds) {
-        const dismissed = await api(`/repos/${pull.repository}/pulls/${pull.number}/reviews/${reviewId}/dismissals`, {
-          method: 'PUT',
-          body: { message: `@${delegation.login} delegated approval to @${delegation.delegatedTo} via /delegate.`, event: 'DISMISS' },
-        })
-        if (!isRecord(dismissed) || dismissed.id !== reviewId || dismissed.state !== 'DISMISSED') {
-          throw new Error('delegated review dismissal was not confirmed')
-        }
-        write(`Dismissed @${delegation.login}'s review ${reviewId} for delegation to @${delegation.delegatedTo}.`)
-      }
-    }
-    if (result.delegations.some(({ reviewIds }) => reviewIds.length)) {
-      result = await evaluateApproval({ event, policySource, api, getOwnership, getMergedCount })
-    }
-  } catch (error) {
-    await publishStatus(api, pull, 'error', 'Approval evaluation failed.', runUrl)
-    throw error
-  }
-  write(result.authorCredit
-    ? `Author credit: ${result.authorCredit.points} (${result.authorCredit.mergedCount} merged PRs).`
-    : `Author credit: not evaluated (${pull.draft ? 'draft' : result.blockers.length ? 'blocking review' : 'reviewer points suffice'}).`)
-  write(`Approval score: ${result.points}/${result.requiredPoints}.`)
-  writeList(write, 'Counted approvals', result.approvals.map(({ login, points, ownership, delegatedTo }) =>
-    `@${login}: ${points}${delegatedTo ? ` (delegated to @${delegatedTo})` : ''}${ownership ? ` (${ownership.ownedLines}/${ownership.totalLines} old production lines)` : ''}`))
-  writeList(write, 'Blocking change requests', result.blockers.map(login => `@${login}`))
-  writeList(write, 'Ignored reviewers without write access', result.ignoredReviewers.map(login => `@${login}`))
-  await publishStatus(api, pull, result.state, result.description, runUrl)
-  write(`Published ${JSON.stringify(STATUS_CONTEXT)} status ${JSON.stringify(result.state)}.`)
-  try {
-    await requestDelegatedReviews(result, api, write)
-  } catch (error) {
-    write(`Review request failed; approval score is unchanged and the next evaluation will retry: ${JSON.stringify(error instanceof Error ? error.message : String(error))}`)
-  }
-  return result
+async function readActiveDelegations(pull, readApi) {
+  if (pull.draft) return []
+  const commands = await readCommands(pull, readApi)
+  if (!commands.length) return []
+  const reviews = await listPullRequestReviews(readApi, pull.repository, pull.number)
+  return (await resolveReviewState(pull, readApi, reviews, commands)).delegations
 }
 
 /**
- * Revoke a previous success before dependency installation, or report its failure.
- * @param {{event: unknown, api: (path: string, options: object) => Promise<unknown>, runUrl: string, phase: string}} options Publication inputs.
- * @returns {Promise<void>} Completion of the status write.
+ * Dismiss superseded decisions and request outstanding delegated reviews. The first confirmed
+ * dismissal sets the workflow output even if a later dismissal or refresh fails.
+ * @param {{event: unknown, readApi: ReturnType<typeof createGitHubApi>, writeApi: ReturnType<typeof createGitHubApi>, write?: (line: string) => void}} options Trusted event, repository read client, and delegation write client.
+ * @returns {Promise<void>} Completion of delegation reconciliation.
  */
-export async function publishApprovalPhase({ event, api, runUrl, phase }) {
-  if (!['pending', 'error'].includes(phase)) throw new Error('invalid approval setup phase')
-  await publishStatus(api, pullRequestFromEvent(event), phase,
-    phase === 'pending' ? 'Preparing approval evaluation.' : 'Approval setup or evaluation failed.', runUrl)
+export async function reconcileDelegations({ event, readApi, writeApi, write = line => process.stdout.write(`${line}\n`) }) {
+  const pull = pullRequestFromEvent(event)
+  let delegations = await readActiveDelegations(pull, readApi)
+  let dismissedDelegation = false
+  for (const delegation of delegations) {
+    for (const reviewId of delegation.reviewIds) {
+      const dismissed = await writeApi(`/repos/${pull.repository}/pulls/${pull.number}/reviews/${reviewId}/dismissals`, {
+        method: 'PUT',
+        body: { message: `@${delegation.login} delegated approval to @${delegation.delegatedTo} via /delegate.`, event: 'DISMISS' },
+      })
+      if (!isRecord(dismissed) || dismissed.id !== reviewId || dismissed.state !== 'DISMISSED') {
+        throw new Error('delegated review dismissal was not confirmed')
+      }
+      if (!dismissedDelegation) {
+        dismissedDelegation = true
+        if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'dismissed=true\n')
+      }
+      write(`Dismissed @${delegation.login}'s review ${reviewId} for delegation to @${delegation.delegatedTo}.`)
+    }
+  }
+  if (dismissedDelegation) delegations = await readActiveDelegations(pull, readApi)
+  try {
+    await requestDelegatedReviews(pull, delegations, readApi, writeApi, write)
+  } catch (error) {
+    write(`Review request failed; the next reconciliation will retry: ${JSON.stringify(error instanceof Error ? error.message : String(error))}`)
+  }
 }
 
 /**
@@ -414,7 +508,7 @@ export async function approvalEventFromComment({ event, api }) {
 }
 
 /**
- * Refresh a pull-request event before any status write; closed PRs and stale heads are skipped.
+ * Refresh a pull-request event before publication or delegation reconciliation; closed PRs and stale heads are skipped.
  * @param {{event: unknown, api: (path: string) => Promise<unknown>}} options Pull-request event and API caller.
  * @returns {Promise<Record<string, unknown> | null>} Live event, or null for a closed PR or superseded head.
  */
@@ -425,24 +519,23 @@ export async function approvalEventFromPullRequest({ event, api }) {
   return { ...event, pull_request: resolved.pull_request }
 }
 
-async function requestDelegatedReviews(result, api, write) {
-  const recipients = new Map(result.delegations.filter(({ approved }) => !approved)
+async function requestDelegatedReviews(pull, delegations, readApi, writeApi, write) {
+  const recipients = new Map(delegations.filter(({ approved }) => !approved)
     .map(({ delegatedTo }) => [delegatedTo.toLowerCase(), delegatedTo]))
   if (!recipients.size) return
-  const path = `/repos/${result.pull.repository}/pulls/${result.pull.number}/requested_reviewers`
-  const requested = await api(path)
+  const path = `/repos/${pull.repository}/pulls/${pull.number}/requested_reviewers`
+  const requested = await readApi(path)
   if (!isRecord(requested) || !Array.isArray(requested.users)) throw new Error('requested reviewers response has no users array')
   for (const user of requested.users) recipients.delete(validateLogin(user?.login, 'requested reviewer').toLowerCase())
   if (!recipients.size) return
-  await api(path, { method: 'POST', body: { reviewers: [...recipients.values()] } })
+  await writeApi(path, { method: 'POST', body: { reviewers: [...recipients.values()] } })
   write(`Requested delegated reviews from ${[...recipients.values()].map(login => `@${login}`).join(', ')}.`)
 }
 
-function approvalResult(pull, requiredPoints, approvals, blockers, ignoredReviewers, state, detail, authorCredit = null, delegations = []) {
+function approvalResult(pull, requiredPoints, approvals, blockers, ignoredReviewers, state, authorCredit = null, delegations = [], productApproval = null) {
   return {
     pull: { repository: pull.repository, number: pull.number, headSha: pull.headSha },
     state,
-    description: `${detail}.`,
     points: approvals.reduce((total, approval) => total + approval.points, authorCredit?.points ?? 0),
     authorCredit,
     requiredPoints,
@@ -450,6 +543,7 @@ function approvalResult(pull, requiredPoints, approvals, blockers, ignoredReview
     delegations,
     blockers,
     ignoredReviewers,
+    productApproval,
   }
 }
 
@@ -465,20 +559,6 @@ async function reviewerPermission(api, repository, login) {
     throw new Error(`collaborator permission response for @${login} has no permission`)
   }
   return response.permission.toLowerCase()
-}
-
-async function publishStatus(api, pull, state, description, runUrl) {
-  if (!/^https:\/\/[^\s]+$/u.test(runUrl)) throw new Error('workflow run URL must use HTTPS')
-  if (description.length > 140) throw new Error('commit status description exceeds 140 characters')
-  await api(`/repos/${pull.repository}/statuses/${pull.headSha}`, {
-    method: 'POST',
-    body: {
-      state,
-      context: STATUS_CONTEXT,
-      description,
-      target_url: runUrl,
-    },
-  })
 }
 
 function pullRequestFromEvent(event) {
@@ -544,47 +624,61 @@ function writeList(write, title, entries) {
   else for (const entry of entries) write(`- ${entry}`)
 }
 
+function accountId(user, subject) {
+  if (!isRecord(user) || !Number.isSafeInteger(user.id) || user.id <= 0) {
+    throw new Error(`${subject} has no valid account ID`)
+  }
+  return user.id
+}
+
+export function isPublisherAuthored(record) {
+  return isRecord(record) && isRecord(record.user) && record.user.id === PUBLISHER_USER_ID
+}
+
+function formatPoints(points) {
+  return Number(points.toFixed(3))
+}
+
+function displayedPoints(points) {
+  return Number((Math.floor(points * 1000) / 1000).toFixed(3))
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 async function main() {
+  if (process.argv.length !== 2) throw new Error('delegation reconciliation takes no arguments')
   const eventPath = process.env.GITHUB_EVENT_PATH
   if (!eventPath) throw new Error('GITHUB_EVENT_PATH is not set')
+  const readToken = process.env.READ_TOKEN
+  if (!readToken) throw new Error('READ_TOKEN is not set')
+  const writeToken = process.env.DELEGATION_TOKEN
+  if (!writeToken) throw new Error('DELEGATION_TOKEN is not set')
+  const apiUrl = process.env.GITHUB_API_URL
   let event = JSON.parse(readFileSync(eventPath, 'utf8'))
-  const policySource = readFileSync(new URL('approval-policy.json', import.meta.url), 'utf8')
-  const api = createGitHubApi({
-    token: process.env.GITHUB_TOKEN ?? '',
-    apiUrl: process.env.GITHUB_API_URL,
-  })
+  const readApi = createGitHubApi({ token: readToken, apiUrl })
+  const writeApi = createGitHubApi({ token: writeToken, apiUrl })
+  purgeWriteCredentials()
   if (isRecord(event) && isRecord(event.issue)) {
-    event = await approvalEventFromComment({ event, api })
+    event = await approvalEventFromComment({ event, api: readApi })
   } else if (isRecord(event) && isRecord(event.workflow_run)) {
-    event = await approvalEventFromWorkflowRun({ event, api })
+    event = await approvalEventFromWorkflowRun({ event, api: readApi })
   } else {
-    event = await approvalEventFromPullRequest({ event, api })
+    event = await approvalEventFromPullRequest({ event, api: readApi })
   }
   if (event === null) {
     process.stdout.write('Skipped an issue, closed pull request, or superseded pull-request head.\n')
     return
   }
-  const phase = process.argv[2]
-  if (phase) {
-    await publishApprovalPhase({ event, api, runUrl: process.env.GITHUB_RUN_URL ?? '', phase })
-    if (phase === 'pending' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'active=true\n')
-    return
-  }
-  await runApprovalCheck({
-    event,
-    policySource,
-    api,
-    runUrl: process.env.GITHUB_RUN_URL ?? '',
-  })
+  await reconcileDelegations({ event, readApi, writeApi })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
-    process.stderr.write(`weighted approval failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.stderr.write(`delegation reconciliation failed: ${error instanceof Error ? error.message : String(error)}\n`)
     process.exitCode = 1
   })
 }
+
+export { displayedPoints, formatPoints, isRecord, listRecords, positiveInteger, pullRequestFromEvent, writeList }

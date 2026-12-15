@@ -2,84 +2,78 @@
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop/README.md
+/:
+  en: 0d36989eb614345d
+  zh: a0a1a18c07621393
 /deepseek-harness-desktop:
-  en: fddf00427f8b3f57
-  zh: f3ec288efe303464
+  en: 69a6e0c6712e463b
+  zh: 84e1d0b09c803704
+/deepseek-harness-desktop/summary:
+  en: 7bc8bf30de693222
+  zh: e85993d8852b6cab
+/deepseek-harness-desktop/table-of-contents:
+  en: 127ea90553cb6af7
+  zh: 7b1c5aec8558c684
+/deepseek-harness-desktop/application-overview:
+  en: 74773b0bb2257cb1
+  zh: c96a0024bf6e17c1
 /deepseek-harness-desktop/terminal-command:
-  en: bef92953c237363f
-  zh: d21d6effd21b8c00
+  en: 988bf8bb84cf7c9a
+  zh: 28cefc949c7f52ce
 /deepseek-harness-desktop/closing-the-window-and-quitting:
-  en: e87fc39a5f5214ca
-  zh: 8022627f46f3732c
+  en: bb35a022c37955c9
+  zh: ab2ef22d398d83a0
 /deepseek-harness-desktop/key-technical-decisions:
-  en: bd2090d96670ff5a
-  zh: 9be86153bf84aca7
+  en: c4352414bfb711ae
+  zh: 7ecdc0cf2a308505
 /deepseek-harness-desktop/key-technical-decisions/bundled-workspace-dependencies:
-  en: edab4c8732e504d7
-  zh: 74fd269b7e5198fd
+  en: 8d3bd80438842e9b
+  zh: f3449ac8742aec5a
 /deepseek-harness-desktop/bundled-command-runtime:
-  en: beecf076aa2f0796
-  zh: c9001ce0f22d2379
+  en: 372297005b57a08b
+  zh: 074a635ac17e4362
 /deepseek-harness-desktop/installation-ownership:
-  en: 22153a298a6662e1
-  zh: 3600803c8c9d0274
+  en: b9eff63ca25bb96d
+  zh: 50feb6af9cb8c54d
 /deepseek-harness-desktop/installation-ownership/runtime-and-plugin-activation:
-  en: 0d11af8639977a6d
-  zh: 86b086b12d2210d3
+  en: dbf798f33f42d263
+  zh: 97d728554b256f5c
 /deepseek-harness-desktop/installation-ownership/host-environment:
-  en: 84a9cc7ca9455aa8
-  zh: 4091b8aa8231b74a
+  en: 98cf848762482d48
+  zh: 74f9100a39ec8c2f
 /deepseek-harness-desktop/develop:
-  en: 40d2ad4014bf445b
-  zh: 6a08de06df9ed042
+  en: 3918667164e0f93e
+  zh: 2e5c2f8de9e715ee
 /deepseek-harness-desktop/develop/startup-onboarding:
-  en: a51346b8d880ddba
-  zh: 7913214c1c66063c
+  en: 67dc7ef3e293236a
+  zh: 1b224db684a2d1d7
 /deepseek-harness-desktop/develop/welcome-window-appearance:
-  en: ae319a496639b38d
-  zh: ef044103240ac9da
+  en: 33f9a804c5b58f5b
+  zh: e07ad738d58b53d3
 /deepseek-harness-desktop/package:
-  en: 4cd8a8da6977928d
-  zh: 9f624855a2edac37
-/deepseek-harness-desktop/package/release-versions:
-  en: 2f725502a2cbd9d9
-  zh: 61efed2684f7c185
-/deepseek-harness-desktop/package/self-signed-macos-test-packages:
-  en: 15d169cc9010cbf0
-  zh: 8d03bcac4048b841
-/deepseek-harness-desktop/package/runtime-file-selection:
-  en: f0e345fd89868803
-  zh: fd2c775ad23fa2f0
-/deepseek-harness-desktop/package/upload-updates:
-  en: 0f2fd9b87f4f5bcb
-  zh: 68fa79869a71de40
-/deepseek-harness-desktop/package/unsigned-windows-test-installer:
-  en: cfd5780dd26a8e46
-  zh: f7a16b1ede793b7b
-/deepseek-harness-desktop/package/windows-installer-interface:
-  en: 0c777dc4c5504be5
-  zh: 9590211a1ca37d1d
-/deepseek-harness-desktop/package/windows-ev-signing:
-  en: 8efe3498dbe8686d
-  zh: a88c16f20a9430f3
+  en: 7200a35dbed997c3
+  zh: 511d6961530757f1
+/deepseek-harness-desktop/windows-installer-interface:
+  en: 80f8f18b571864b6
+  zh: 45af1d593b7e1b64
 /deepseek-harness-desktop/updates:
-  en: d0df867b69cbffa4
-  zh: eeb47b79b86fe5ee
-/deepseek-harness-desktop/updates/gateway-update-channel:
-  en: 84227af01b3ec034
-  zh: 8bb44c842a1bbc1f
+  en: 67f615edb169c8c9
+  zh: a03f706c65005486
+/deepseek-harness-desktop/updates/local-desktop-settings:
+  en: 4309fec655fed1a7
+  zh: 776a10e90a9ce5da
 /deepseek-harness-desktop/updates/mandatory-update-policy:
-  en: 2f789a4949fafb12
-  zh: d8b28c01cfee11b7
+  en: 27992faa0c2fc30b
+  zh: d0fcf60a3c776553
 /deepseek-harness-desktop/updates/local-updater-qualification:
-  en: bc50fd8a4d96c227
-  zh: fb0a6ce80c31cda6
+  en: b577fbf5819f94b2
+  zh: 62c42fb057258bad
 /deepseek-harness-desktop/low-level-development-overrides:
-  en: 0b225f914142ef0b
-  zh: 9ffd07768d37824e
+  en: 8264b135871e8978
+  zh: 0939aafb1b2961fc
 /deepseek-harness-desktop/known-limitations:
-  en: 65261484ea715acf
-  zh: 7b94721460964277
+  en: b1eeadfefb338056
+  zh: 28683fbdf1e98685
 /deepseek-harness-desktop/dev-note:
   en: 8e26b460ba31f21b
   zh: fbcd0307b3867125

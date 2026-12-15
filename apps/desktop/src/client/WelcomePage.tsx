@@ -1,7 +1,8 @@
+import { useCallback } from 'react'
 /** Desktop welcome presentation: one in-app OA login form; credentials never leave the preload boundary. */
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/src/Toast.tsx'
+import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WelcomeApi } from '../welcome-api.ts'
 
 /** Login and password bounds validated before the submission leaves the renderer. */
@@ -17,6 +18,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
   const [loginName, setLoginName] = useState('')
   const [password, setPassword] = useState('')
   const [expiryNotice, setExpiryNotice] = useState(false)
+  const dismissExpiry = useCallback(() => { setExpiryNotice(false) }, [])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [succeeded, setSucceeded] = useState(false)
@@ -75,7 +77,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
   }
 
   return <>
-    {expiryNotice && <Toast text={m.welcomeSessionExpired} onDone={() => { setExpiryNotice(false) }} />}
+    {expiryNotice && <Toast text={m.welcomeSessionExpired} onDone={dismissExpiry} />}
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby="login-title">
       <img className="brand" src="assets/logo.png" alt={m.welcomeBrand} width="44" height="44" />

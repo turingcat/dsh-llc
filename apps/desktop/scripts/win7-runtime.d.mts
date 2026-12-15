@@ -57,3 +57,6 @@ export function resolveWin7OverlayDirectory(defaultDir: string, env?: NodeJS.Pro
  * @returns Normalized HTTPS directory URL without credentials, query, or fragment, or `undefined`.
  */
 export function resolveWin7UpdateUrl(env?: NodeJS.ProcessEnv): string | undefined
+
+/** Remove Computer Use from the materialized Win7 desktop only. */
+export function configureComputerUse(root: string, target: string): void

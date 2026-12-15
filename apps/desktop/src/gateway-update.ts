@@ -207,6 +207,9 @@ export interface GatewayUpdateCoordinatorOptions {
  * `DesktopUpdateCoordinator` so `main.ts` can select either source.
  */
 export class GatewayUpdateCoordinator {
+  readonly revision = 0
+  readonly configurationFailure = undefined
+  readonly selectedChannel = 'nightly' as const
   private current: DesktopUpdateState = { phase: 'idle' }
   private candidate: GatewayDesktopRelease | undefined
   private installerPath = ''

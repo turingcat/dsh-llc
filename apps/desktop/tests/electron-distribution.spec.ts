@@ -20,8 +20,8 @@ afterEach(() => {
 
 describe('desktop electron distribution', () => {
   it('locks the community Win7-compatible Electron release and SHA-256 inventory across all 6 targets', () => {
-    expect(DESKTOP_ELECTRON_VERSION).toBe('44.11.6')
-    expect(DESKTOP_ELECTRON_NODE_VERSION).toBe('24.22.3')
+    expect(DESKTOP_ELECTRON_VERSION).toBe('44.12.2')
+    expect(DESKTOP_ELECTRON_NODE_VERSION).toBe('24.23.0')
     expect(DESKTOP_ELECTRON_MIRROR).toBe('https://github.com/Alex313031/electron-legacy/releases/download/')
     expect(DESKTOP_ELECTRON_HEADERS_DISTURL).toBe('https://thorium.rocks/electron-legacy/headers')
     expect(Object.keys(DESKTOP_ELECTRON_ARCHIVE_SHA256).sort()).toEqual([

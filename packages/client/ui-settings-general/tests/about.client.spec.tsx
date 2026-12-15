@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import { allowAllAccess, contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { en, zh } from '../src/client/locales.ts'
@@ -32,6 +33,9 @@ const unusedHook = (() => { throw new Error('unused by the About row') }) as nev
 const kit = {
   useSessions: unusedHook, useSessionStatus: unusedHook,
   usePanelInfo, useSessionRetainInfo: () => undefined, useResource, useWorkspaces: unusedHook,
+  ...allowAllAccess,
+  useContextMenu: contextMenuHook(),
+  ...responsiveHooks(), ...themeHooks(),
 }
 
 type SeatT = Parameters<typeof AboutRow>[0]['t']

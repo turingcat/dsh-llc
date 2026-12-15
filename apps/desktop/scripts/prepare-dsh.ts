@@ -36,7 +36,7 @@ import { selectOfficeEngine } from '../../../scripts/libreoffice-packages.mjs'
 import { applyRuntimeOverlay, pinRuntimeOverlayVersions } from './runtime-overlay.ts'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { syncPrebuiltSettingsClientVersion } from './runtime-client-version.ts'
-import { isWin7Target, resolveWin7OverlayDirectory } from './win7-runtime.mjs'
+import { configureComputerUse, isWin7Target, resolveWin7OverlayDirectory } from './win7-runtime.mjs'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const BUILD_PATHS = resolveDesktopTargetBuildPaths()
@@ -182,6 +182,7 @@ async function main(): Promise<void> {
         applyRuntimeOverlay(win7Overlay, DSH_OUTPUT_ROOT)
       })
     }
+    configureComputerUse(DSH_OUTPUT_ROOT, TARGET_NAME)
     const buildVersion = resolveDesktopBuildVersion(process.env, release.version)
     syncPrebuiltSettingsClientVersion(DSH_OUTPUT_ROOT, release.version, buildVersion)
     if (officeEngine === 'wasm') {

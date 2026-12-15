@@ -22,15 +22,14 @@ import {
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import {
-  initProfile, PROFILE_TEMPLATES, readProfileManifest, removeLinkProjections, sanitizeProfile,
-  writeProfileBundles, type ProfileTemplate,
-} from '@deepseek-ai/dsh-app-boot'
+import { initProfile, readProfileManifest, writeProfileBundles, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
+import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-official-bundles'
 
 const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
+const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE]
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
 
 /**
@@ -90,7 +89,7 @@ export class DesktopProjectManager {
    * @returns Backup path after the locked profile write, or undefined if the patch was absent.
    */
   async disableAllPlugins(): Promise<string | undefined> {
-    return this.withLock(() => sanitizeProfile('dsh', this.paths.profile, desktopProfileBundles(this.builtinBundles)))
+    return this.withLock(() => sanitizeProfile('dsh', this.paths.profile, [...DESKTOP_BUNDLES, ...this.builtinBundles]))
   }
 
   /**
@@ -155,7 +154,7 @@ export function createRuntimeProjectMetadata(projectDir: string, release: Deskto
     private: true,
     version: '0.0.0',
     dependencies: desktopCorePackageOverrides(packageSet),
-    dsh: { profile: { bundles: [...WEB_PROFILE.bundles] } },
+    dsh: { profile: { bundles: [...DESKTOP_BUNDLES] } },
   }
   writeJson(join(projectDir, 'package.json'), manifest)
   writeFileSync(
@@ -180,23 +179,21 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
       [DSH_PACKAGE]: release.version,
       [DESKTOP_HOST_PACKAGE]: release.version,
     },
-    dsh: { profile: { bundles: [...WEB_PROFILE.bundles] } },
+    dsh: { profile: { bundles: [...DESKTOP_BUNDLES] } },
   }
   writeJson(join(projectDir, 'package.json'), manifest)
   writeFileSync(join(projectDir, 'pnpm-workspace.yaml'), workspaceFile(), { mode: 0o600 })
 }
 
-/**
- * Create the external plugin profile without running a package manager, and ensure built-in bundles are enabled.
- * @param projectDir - Reserved Desktop profile directory.
- * @param builtinBundles - Additional built-in bundles required by this Desktop distribution.
- */
+/** Initialize the desktop profile and retain its private bundle in existing compositions. */
 export function createPluginProfile(projectDir: string, builtinBundles: readonly string[] = []): void {
-  initProfile(projectDir, desktopProfileBundles(builtinBundles))
-  // A profile written by an earlier release gains any newly configured built-in bundles; other fields stay untouched.
-  if (builtinBundles.length === 0 || !existsSync(join(projectDir, 'package.json'))) return
+  initProfile(projectDir, [...DESKTOP_BUNDLES, ...builtinBundles])
   const manifest = readProfileManifest('dsh', projectDir)
-  const existing = manifest.dsh?.profile?.bundles ?? []
-  const missing = builtinBundles.filter(bundle => !existing.includes(bundle))
-  if (missing.length > 0) writeProfileBundles(projectDir, manifest, [...existing, ...missing])
+  const bundles = manifest.dsh?.profile?.bundles ?? []
+  const missing = [...new Set([DESKTOP_HOST_PACKAGE, ...builtinBundles])].filter(name => !bundles.includes(name))
+  if (missing.length === 0) return
+  const hostIndex = bundles.findLastIndex(name => WEB_PROFILE.bundles.includes(name)) + 1
+  writeProfileBundles(projectDir, manifest, [
+    ...bundles.slice(0, hostIndex), ...missing, ...bundles.slice(hostIndex),
+  ])
 }

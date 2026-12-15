@@ -1,6 +1,6 @@
 /** Locked Windows 7 compatibility runtime inputs (PowerShell 7.2.24, UCRT source, and native overlay resolution). */
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 /** Bundled PowerShell 7 version compatible with Windows 7 SP1 (`x64` and `ia32`). */
@@ -108,4 +108,20 @@ export function resolveWin7UpdateUrl(env = process.env) {
     throw new Error('Win7 runtime: DSH_WIN7_UPDATE_URL must be an HTTPS directory URL without credentials, query or fragment')
   }
   return url.href.endsWith('/') ? url.href : `${url.href}/`
+}
+
+/**
+ * Remove the Windows 10-only Computer Use registrations and helper payloads from a staged Win7 desktop.
+ * @param root - Materialized DSH directory, never the shared base or package store.
+ * @param target - Desktop build target.
+ */
+export function configureComputerUse(root, target) {
+  if (!isWin7Target(target)) return
+  const scope = join(root, 'node_modules', '@deepseek-ai')
+  const patch = join(scope, 'dsh-web-app', 'cua.patch.yml')
+  if (!statSync(patch).isFile()) throw new Error('win7: expected the Computer Use bundle patch')
+  writeFileSync(patch, '[]\n')
+  for (const pkg of ['dsh-cua-windows', 'dsh-cua-animations']) {
+    rmSync(join(scope, pkg, 'native', 'bin'), { recursive: true, force: true })
+  }
 }

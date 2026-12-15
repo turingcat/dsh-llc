@@ -1,20 +1,26 @@
+import { appendFileSync, mkdirSync } from 'node:fs'
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
-import { delimiter, dirname, join } from 'node:path'
-import { appendFileSync, mkdirSync } from 'node:fs'
-import { inspect } from 'node:util'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { inspect, parseArgs } from 'node:util'
+import { randomUUID } from 'node:crypto'
+import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
+import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
 import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import * as desktopOffice from './office.ts'
+import { localDragResource } from './file-drag.ts'
+import * as sharedTexture from './shared-texture.ts'
 
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
-import { installOfficeEngineResolution } from './office-engine.ts'
+import { installOperationDiagnostics } from './operation-diagnostics.ts'
+import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
+import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
+
 import { createStopExitFallback, HOST_STOP_EXIT_BUDGET_MS } from './stop-exit-fallback.ts'
 
 /**
@@ -78,67 +84,109 @@ const UPSTREAM_DESKTOP_WEBSERVER_PORT = 19387
 const DESKTOP_WEBSERVER_PORT = Number(process.env.DSH_DESKTOP_WEBSERVER_PORT ?? UPSTREAM_DESKTOP_WEBSERVER_PORT + 1)
 
 async function main(): Promise<void> {
-  const bootStartedAt = Date.now()
-  hostAppendLog('info', 'startup', [`boot-start platform=${process.platform} arch=${process.arch}`])
+  const runId = randomUUID() as PluginOperationRunId
+  const authentication = receiveDesktopSecret(process)
+  if (process.connected) process.send?.({ type: 'starting', runId }, (error) => {
+    if (error !== null) authentication.dispose()
+  })
+  const send = (message: object): Promise<void> => new Promise((resolve, reject) => {
+    if (!process.connected || process.send === undefined) { resolve(); return }
+    process.send(message, (error) => { if (error === null) resolve(); else reject(error) })
+  })
+  let secret: string
+  try {
+    secret = await authentication.secret
+    authentication.signal.throwIfAborted()
+  } catch (error) {
+    if (!(error instanceof DesktopAuthenticationEnd)) throw error
+    if (error.kind === 'shutdown') await send({ type: 'shutdown-complete' })
+    if (process.connected) process.disconnect()
+    return
+  }
   const runtimeDir = process.argv[2] as string
   const projectDir = process.argv[3] as string
-  process.env.DSH_BUNDLED_PRIMARY_RUNTIME = process.argv[4] ?? join(runtimeDir, '..', 'runtime', 'primary-runtime')
-  installOfficeEngineResolution(runtimeDir)
+  const { values, positionals: [pnpm, nodeBin] } = parseArgs({
+    args: process.argv.slice(5),
+    allowPositionals: true,
+    options: { 'frame-receiver-path': { type: 'string' } },
+  })
+  const receiverPath = values['frame-receiver-path']
+  if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
+  // Set before the launch-environment snapshot and profile evaluation; empty means the payload sits beside the runtime directory.
+  process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
-  hostAppendLog('info', 'startup', [`profile-loaded elapsedMs=${String(Date.now() - bootStartedAt)}`])
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'desktop',
     resolvedProfile: { profile, installAnchor },
     patchFiles: [],
-    args: ['--no-open', '--port', String(DESKTOP_WEBSERVER_PORT)],
-    ...(process.argv[5] === undefined ? {} : {
+    args: ['--no-open', '--host', '127.0.0.1', '--port', String(DESKTOP_WEBSERVER_PORT)],
+    ...(pnpm === undefined ? {} : {
       packageManager: {
         command: process.execPath,
-        args: ['--expose-internals', process.argv[5]],
+        args: ['--expose-internals', pnpm],
         env: {
           ELECTRON_RUN_AS_NODE: '1',
           DSH_DESKTOP_NODE_EXECUTABLE: process.execPath,
-          PATH: `${process.argv[6] ?? ''}${delimiter}${process.env.PATH ?? ''}`,
+          PATH: `${nodeBin ?? ''}${delimiter}${process.env.PATH ?? ''}`,
         },
       },
     }),
   })
   let stopping: Promise<void> | undefined
+  const dragReads = new Map<number, AbortController>()
+  const dragTasks = new Set<Promise<void>>()
   const control: {
     updateTasks?: ReturnType<typeof installDesktopUpdateTaskControl>
     quitInspection?: ReturnType<typeof installDesktopQuitInspection>
   } = {}
-  const send = (message: object): Promise<void> => new Promise((resolve, reject) => {
-    if (!process.connected || process.send === undefined) { resolve(); return }
-    process.send(message, (error) => { if (error === null) resolve(); else reject(error) })
-  })
-  /*
-   * 停机自退兜底（2026-11-03 自动更新 stop-failed 事故的根修）：
-   * 在 stop() 入口 arm 有界预算（8s < 主进程 10s 优雅窗口）。dispose 成功后
-   * 事件循环若被残留句柄拖住，预算耗尽即输出句柄普查并自退——覆盖 await
-   * application 无界挂死与 disconnect 触发的 stop()（主进程崩溃后防孤儿）两条盲区。
-   * 普查双写：Host 日志文件 + stderr（主进程收进 host-stderr.jsonl）。
-   * @author logic
-   * @date 2026-11-03
-   */
   const armStopExitFallback = createStopExitFallback((census) => {
     hostAppendLog('warn', 'exit-fallback', [census])
     console.error(census)
   })
   const stop = (): Promise<void> => stopping ??= (async () => {
     armStopExitFallback(HOST_STOP_EXIT_BUDGET_MS)
+    for (const abort of dragReads.values()) abort.abort()
+    await Promise.allSettled(dragTasks)
     // Startup failure is reported by main; shutdown only owns a tree that booted.
     const running = await application.catch(() => undefined)
     await running?.shutdown.shutdown(0)
     await send({ type: 'shutdown-complete' })
     if (process.connected) process.disconnect()
+    // A handle a disposed plugin left open would otherwise keep the Host alive past the shell's graceful
+    // deadline; a startup failure keeps its own diagnostic exit.
+    if (running !== undefined) process.exit()
   })()
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
+    if (message.type === 'file-drag-cancel') {
+      if ('requestId' in message && typeof message.requestId === 'number') dragReads.get(message.requestId)?.abort()
+      return
+    }
+    if (message.type === 'file-drag-resource') {
+      if (!('requestId' in message) || typeof message.requestId !== 'number' || !Number.isSafeInteger(message.requestId)
+        || !('address' in message) || typeof message.address !== 'string') return
+      const { requestId, address } = message
+      const abort = new AbortController()
+      dragReads.set(requestId, abort)
+      const task = (async () => {
+        try {
+          if (stopping !== undefined) throw new Error('Host stopping')
+          const { ctx } = await application
+          const resource = await localDragResource(ctx, address, abort.signal)
+          await send({ type: 'file-drag-resource', requestId, resource })
+        } catch (error) {
+          if (!abort.signal.aborted) console.error(error)
+          await send({ type: 'file-drag-resource', requestId, resource: null, error: 'File drag resource unavailable' })
+        } finally { dragReads.delete(requestId) }
+      })().catch((error: unknown) => { console.error(error) })
+      dragTasks.add(task)
+      void task.finally(() => { dragTasks.delete(task) })
+      return
+    }
     if (message.type === 'quit-inspection') {
       if (!('requestId' in message) || !Number.isSafeInteger(message.requestId)) return
       const requestId = message.requestId
@@ -168,38 +216,36 @@ async function main(): Promise<void> {
       }
     })().catch((error: unknown) => { console.error(error) })
   })
+  const onAuthenticationEnd = (): void => { void stop() }
+  authentication.signal.addEventListener('abort', onAuthenticationEnd, { once: true })
+  if (authentication.signal.aborted) onAuthenticationEnd()
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
-  hostAppendLog('info', 'startup', [`application-ready elapsedMs=${String(Date.now() - bootStartedAt)}`])
-  // cordis 结构化日志落盘:exporter 只收 warn 及以上级别(数值越小越严重,default: 1 即 warn 起)。
-  if (hostLogFile !== undefined) {
-    ctx.logger.exporter({
-      levels: { default: 1 },
-      export: (message) => {
-        if (message.type === 'error' || message.type === 'warn') {
-          hostAppendLog(message.type, message.name, message.args, message.ts)
-        }
-      },
-    })
-  }
+  const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
+  if (!canPublish()) return
+  ctx.effect(() => () => {
+    authentication.signal.removeEventListener('abort', onAuthenticationEnd)
+    authentication.dispose()
+  }, 'desktop-host: authentication channel')
+  installOperationDiagnostics(ctx, record => send({ type: 'plugin-operation', record }), 32, runId)
   control.updateTasks = installDesktopUpdateTaskControl(ctx)
   control.quitInspection = installDesktopQuitInspection(ctx)
-  await ctx.plugin(desktopOffice, {
-    runtimeDir,
-    source: process.argv[4] ?? join(runtimeDir, '..', 'runtime', 'primary-runtime'),
-    root: join(resolveDshHome(), 'dsh-runtimes', 'dsh-primary-runtime'),
-  })
-  hostAppendLog('info', 'startup', [`office-ready elapsedMs=${String(Date.now() - bootStartedAt)}`])
+  if (receiverPath !== undefined) ctx.provide('desktopFrameReceiver', { path: receiverPath })
+  await ctx.plugin(sharedTexture)
   installPlatformSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'platform-session', session })
   })
-  const url = ctx.connection.authenticatedUrl(`http://127.0.0.1:${String(ctx.webServer.port)}`)
-  if (process.connected) process.send?.({ type: 'ready', url, injections: ctx.webServer.collectIndexInjections() }, (error) => { if (error !== null) console.error(error) })
-  hostAppendLog('info', 'startup', [`ready-sent elapsedMs=${String(Date.now() - bootStartedAt)}`])
+  await ctx.plugin(DesktopAuthentication, { readSecret: () => secret }).await()
+  if (!canPublish()) return
+  const admission = ctx.connection.authentication.authenticate({
+    headers: { cookie: `dsh-desktop-session=${secret}` },
+  })
+  if ('rejection' in admission) throw new Error('Desktop authentication provider did not accept its startup credential')
+  const url = `${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}/`
+  const injections = ctx.webServer.collectIndexInjections(admission.peer)
+  if (!canPublish()) return
+  process.send?.({ type: 'ready', url, injections }, (error) => { if (error !== null) console.error(error) })
 }
-
-/** Upper bound of the startup diagnostic carried over IPC; the head holds the message and stack. */
-const MAX_FATAL_DIAGNOSTIC_CHARS = 64 * 1024
 
 if (import.meta.main) {
   main().catch((error: unknown) => {
@@ -207,7 +253,7 @@ if (import.meta.main) {
     // The shell receives the complete inspected error here, not through stderr:
     // stderr bytes and this IPC message race, and the shell reports the first
     // failure it sees.
-    const diagnostic = inspect(error, { depth: 4, maxArrayLength: 50 }).slice(0, MAX_FATAL_DIAGNOSTIC_CHARS)
+    const diagnostic = formatFatalDiagnostic(error)
     if (process.connected) process.send?.({ type: 'fatal', message, diagnostic }, (error) => { if (error !== null) console.error(error) })
     console.error(error)
     process.exitCode = 1

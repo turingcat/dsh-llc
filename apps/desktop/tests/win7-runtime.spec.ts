@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  isWin7Target,
+  configureComputerUse, isWin7Target,
   resolveWin7OverlayDirectory,
   resolveWin7PwshDistribution,
   resolveWin7UpdateUrl,
@@ -48,4 +48,19 @@ describe('win7 runtime helpers', () => {
     expect(resolveWin7UpdateUrl({ DSH_WIN7_UPDATE_URL: 'https://updates.example.com/win7' })).toBe('https://updates.example.com/win7/')
     expect(() => resolveWin7UpdateUrl({ DSH_WIN7_UPDATE_URL: 'http://updates.example.com/win7' })).toThrow(/HTTPS directory URL/u)
   })
+})
+
+it.each(['win7-ia32', 'win7-x64', 'win-x64'])('stages Computer Use for supported builds only (%s)', (target) => {
+  const root = mkdtempSync(join(tmpdir(), 'cua-target-'))
+  dirs.push(root)
+  const scope = join(root, 'node_modules', '@deepseek-ai')
+  const patch = join(scope, 'dsh-web-app', 'cua.patch.yml')
+  mkdirSync(dirname(patch), { recursive: true })
+  writeFileSync(patch, '- insert: []')
+  const binary = join(scope, 'dsh-cua-windows', 'native', 'bin', 'win-x64', 'helper.exe')
+  mkdirSync(dirname(binary), { recursive: true })
+  writeFileSync(binary, 'test')
+  configureComputerUse(root, target)
+  expect(readFileSync(patch, 'utf8').trim()).toBe(target === 'win-x64' ? '- insert: []' : '[]')
+  expect(existsSync(binary)).toBe(target === 'win-x64')
 })

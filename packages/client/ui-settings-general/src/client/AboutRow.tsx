@@ -1,6 +1,6 @@
 /** The General Settings entry that requests the About dialog. */
-import { Button, IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './AboutRow.module.css'
 
 /** Dialog-opening command supplied by the settings owner. */
@@ -27,7 +27,7 @@ export function AboutRow({ t, requestAbout }:
         size="sm"
         aria-label={t('general.about')}
         icon={<IconChevronRightOutlineRegular size={16} />}
-        onClick={() => { requestAbout() }}
+        onClick={requestAbout}
       />
     </div>
   )

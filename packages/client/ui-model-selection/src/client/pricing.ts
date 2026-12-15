@@ -7,9 +7,9 @@
  * @module ui-model-selection/pricing
  */
 
-import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-remotes/client'
+import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-settings-controller/types'
 
 /**
  * 去掉浮点尾零的价格数字格式化（`2` → `2`、`2.40` → `2.4`）。

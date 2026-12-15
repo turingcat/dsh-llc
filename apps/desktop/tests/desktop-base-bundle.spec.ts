@@ -162,7 +162,7 @@ describe('Desktop base bundle', () => {
       mkdirSync(join(runtime, 'primary-runtime', 'dependencies', 'node', 'bin'), { recursive: true })
       writeFileSync(join(packedOverrides, 'node-pty-1.1.0-win7-ia32.tgz'), 'fixture-override')
       writeFileSync(electronArchive, 'fixture-electron-zip')
-      writeFileSync(join(runtime, 'versions.json'), '{"schemaVersion":1,"node":"24.22.3","pnpm":"11.7.0"}\n')
+      writeFileSync(join(runtime, 'versions.json'), '{"schemaVersion":1,"node":"24.23.0","pnpm":"11.7.0"}\n')
       const launcherPath = join(runtime, 'bin', 'node')
       writeFileSync(launcherPath, '#!/bin/sh\necho ok\n')
       if (process.platform !== 'win32') chmodSync(launcherPath, 0o755)
@@ -183,8 +183,8 @@ describe('Desktop base bundle', () => {
         target: 'kylin-x64',
         platform: 'linux',
         arch: 'x64',
-        electronVersion: '44.11.6',
-        nodeVersion: '24.22.3',
+        electronVersion: '44.12.2',
+        nodeVersion: '24.23.0',
       })).toThrow(/electron-executable\.path/u)
       rmSync(pointerPath)
 
@@ -200,15 +200,15 @@ describe('Desktop base bundle', () => {
         target: 'kylin-x64',
         platform: 'linux',
         arch: 'x64',
-        electronVersion: '44.11.6',
-        nodeVersion: '24.22.3',
+        electronVersion: '44.12.2',
+        nodeVersion: '24.23.0',
       })
 
       expect(manifest.target).toBe('kylin-x64')
       expect(manifest.platform).toBe('linux')
       expect(manifest.arch).toBe('x64')
-      expect(manifest.electronVersion).toBe('44.11.6')
-      expect(manifest.nodeVersion).toBe('24.22.3')
+      expect(manifest.electronVersion).toBe('44.12.2')
+      expect(manifest.nodeVersion).toBe('24.23.0')
       expect(manifest.files.some(file => file.path === 'electron/electron.zip')).toBe(true)
       expect(manifest.files.some(file => file.path === 'packed/overrides/node-pty-1.1.0-win7-ia32.tgz')).toBe(true)
       expect(manifest.files.some(file => file.path === 'win7-overlay/manifest.json')).toBe(true)

@@ -254,7 +254,7 @@ it('restores a verified prebuilt base bundle and skips workspace core build and 
   expect(vi.mocked(restoreDesktopBaseBundle).mock.calls[0]?.[0]).toBe('/fixture/base.tar.gz')
   expect(restoreDesktopWorkspaceDependencyOutputs).toHaveBeenCalledOnce()
   const restoreDepsCall = vi.mocked(restoreDesktopWorkspaceDependencyOutputs).mock.calls[0]?.[0]
-  expect(restoreDepsCall?.repositoryRoot).toMatch(/dsh-llc$/u)
+  expect(restoreDepsCall?.repositoryRoot).toBe(process.cwd())
   expect(restoreDepsCall?.appRoot).toMatch(/apps[\\/]desktop$/u)
   expect(restoreDepsCall?.packedDirectories).toHaveLength(3)
   expect(restoreDepsCall?.packedDirectories[0]).toMatch(/packed[\\/]dsh$/u)
@@ -278,8 +278,8 @@ it('extracts prebuilt target base bundles and skips run prepare:runtime for Kyli
     target: 'kylin-x64',
     platform: 'linux',
     arch: 'x64',
-    electronVersion: '44.11.6',
-    nodeVersion: '24.22.3',
+    electronVersion: '44.12.2',
+    nodeVersion: '24.23.0',
     files: [
       { path: 'desktop-lib/command-manager-entry.js', bytes: 1, sha256: '0'.repeat(64) },
       { path: 'desktop-lib/main.js', bytes: 1, sha256: '0'.repeat(64) },
@@ -311,8 +311,8 @@ it('restores win7Overlay from prebuilt Win7 base bundles and prepares Win7 overr
     target: 'win7-x64',
     platform: 'win32',
     arch: 'x64',
-    electronVersion: '44.11.6',
-    nodeVersion: '24.22.3',
+    electronVersion: '44.12.2',
+    nodeVersion: '24.23.0',
     files: [
       { path: 'desktop-lib/main.js', bytes: 1, sha256: '0'.repeat(64) },
       { path: 'electron/electron.zip', bytes: 1, sha256: '0'.repeat(64) },

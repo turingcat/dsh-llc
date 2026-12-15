@@ -21,6 +21,7 @@ export {
   redactSessionSnapshotIds,
 } from './identity.ts'
 export {
+  REPLAY_CREDENTIAL_ENV,
   runScenario,
   snapshotSpillRoot,
   type HarvestedLog,
@@ -87,6 +88,7 @@ export {
   type SessionFixtureFile,
 } from './session-files.ts'
 export {
+  assertUniqueSnapshotContents,
   formatSystemPromptSnapshot,
   formatToolSchemasSnapshot,
   fixtureContext,
@@ -103,6 +105,7 @@ export {
   stabilizeFixtureMessageIds,
   stabilizeRefreshLog,
   systemPromptPrecedesRequests,
+  type NamedSnapshotContent,
   type Scenario,
   type SnapshotSuiteOptions,
 } from './suite.ts'

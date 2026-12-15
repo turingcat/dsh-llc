@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ToolResultNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { CordisDynamicPackageId, CordisDynamicPluginId, CordisDynamicPluginRunId, SessionId } from '@deepseek-ai/dsh-api-remotes/client'
+import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { CordisActionRow } from '../src/client/CordisActionRow.tsx'
 import { CordisDefineRow } from '../src/client/CordisDefineRow.tsx'
 import { CordisRunRow } from '../src/client/CordisRunRow.tsx'
@@ -16,6 +17,7 @@ const t = ((key: keyof typeof zh) => zh[key]) as Parameters<typeof CordisActionR
 function failed(name: string): ToolResultNode {
   return {
     kind: 'tool-result', seq: 2, time: 2, callId: `call-${name}`,
+    name, args: PartialArguments.fromText('{}'),
     call: { name, argsRaw: '{}' }, callTime: 1,
     content: [{ type: 'text', text: 'failed' }], isError: true, subCalls: [],
   }
@@ -36,7 +38,7 @@ describe('Cordis tool failure icons', () => {
     const props = {
       ...callbacks,
       phase: 'preparing', toolName, callId: 'call', t,
-      block: { phase: 'preparing', name: toolName, callId: 'call', turn: 1, step: 1, time: 1, subCalls: [] },
+      block: { phase: 'preparing', args: PartialArguments.EMPTY, name: toolName, callId: 'call', turn: 1, step: 1, time: 1, subCalls: [] },
       useInventory: unused, useLoaded: unused, useRunCards: unused, useActiveRuns: unused, useDisclosure: unused,
     } as Parameters<typeof CordisDefineRow>[0] & Parameters<typeof CordisRunRow>[0]
     const view = render(<Component {...props} />)
@@ -65,7 +67,7 @@ describe('Cordis tool failure icons', () => {
       renderSlot: vi.fn(), useRunCards: useValue(new Map()), useActiveRuns: useValue(new Map()),
       onObserveRunCard: vi.fn(),
     } as Parameters<typeof CordisRunRow>[0]} />)
-    expect(run.container.querySelector('[data-tool="cordis_run"] > div:first-child > span:first-child svg')).not.toBeNull()
+    expect(run.container.querySelector('[data-tool="cordis_run"] [data-disclosure-row] > :first-child svg')).not.toBeNull()
     expect(run.container.querySelector('[data-tool="cordis_run"] [data-state]')).toBeNull()
   })
 
@@ -91,7 +93,7 @@ describe('Cordis tool failure icons', () => {
       renderSlot: vi.fn(), useRunCards: useValue(new Map()), useActiveRuns: useValue(new Map()),
       onObserveRunCard: vi.fn(),
     } as Parameters<typeof CordisRunRow>[0]} />)
-    expect(run.container.querySelector('[data-tool="cordis_run"] > div:first-child > span:first-child svg')).not.toBeNull()
+    expect(run.container.querySelector('[data-tool="cordis_run"] [data-disclosure-row] > :first-child svg')).not.toBeNull()
     expect(run.container.querySelector('[data-tool="cordis_run"] [data-state]')).toBeNull()
   })
 
@@ -101,6 +103,7 @@ describe('Cordis tool failure icons', () => {
     const pluginRunId = 'run-1' as CordisDynamicPluginRunId
     const block: ToolResultNode = {
       kind: 'tool-result', seq: 3, time: 3, callId: 'call-cordis_run', callTime: 2,
+      name: 'cordis_run', args: PartialArguments.fromText(JSON.stringify({ pluginId, packageId, mode: 'run' })),
       call: { name: 'cordis_run', argsRaw: JSON.stringify({ pluginId, packageId, mode: 'run' }) },
       content: [], isError: false, subCalls: [], meta: { pluginId, packageId, pluginRunId },
     }
@@ -125,6 +128,34 @@ describe('Cordis tool failure icons', () => {
     } as Parameters<typeof CordisRunRow>[0]} />)
     expect(view.container.querySelector('[data-cordis-status="failed"]')).not.toBeNull()
     expect(view.container.querySelector('[data-state="ok"] svg')).not.toBeNull()
+  })
+
+  it('keeps the run and action headers unexpandable while their inspect buttons stay operable', () => {
+    const inspect = vi.fn()
+    const run = render(<CordisRunRow {...{
+      ...callbacks, inspect, t,
+      callId: 'call-cordis_run', toolName: 'cordis_run', phase: 'result' as const, block: failed('cordis_run'),
+      useInventory: useValue({ rows: [], removed: new Set<CordisDynamicPluginId>(), read: true }), useLoaded: useValue([]),
+      renderSlot: vi.fn(), useRunCards: useValue(new Map()), useActiveRuns: useValue(new Map()), onObserveRunCard: vi.fn(),
+    } as Parameters<typeof CordisRunRow>[0]} />)
+    const runHeader = run.container.querySelector('[data-tool="cordis_run"] [data-disclosure-row]')!
+    expect(runHeader.getAttribute('role')).toBeNull()
+    expect(runHeader.textContent).toContain(zh['status.idle'])
+    expect(run.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(run.getByRole('button', { name: zh['action.inspect'] }))
+    expect(inspect).toHaveBeenCalledTimes(1)
+    expect(run.container.querySelector('pre')?.textContent).toBe('failed')
+    run.unmount()
+
+    const stop = render(<CordisActionRow {...{
+      ...callbacks, inspect, t,
+      callId: 'call-cordis_stop', toolName: 'cordis_stop', phase: 'result' as const, block: failed('cordis_stop'),
+    } as Parameters<typeof CordisActionRow>[0]} />)
+    expect(stop.container.querySelector('[data-tool="cordis_stop"] [data-disclosure-row]')?.getAttribute('role')).toBeNull()
+    expect(stop.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(stop.getByRole('button', { name: zh['action.inspect'] }))
+    expect(inspect).toHaveBeenCalledTimes(2)
+    expect(stop.container.querySelector('pre')?.textContent).toBe('failed')
   })
 
   it.each(['cordis_stop', 'cordis_undefine'] as const)('%s retains its action icon on failure', (toolName) => {
