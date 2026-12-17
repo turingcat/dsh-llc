@@ -57,9 +57,9 @@ Range.prototype.getBoundingClientRect = () => ({
 })
 
 
-function fakeWiring() {
+function fakeWiring(composerBlock: () => { reason: string; sendOnly?: boolean } | undefined) {
   const sink = vi.fn(() => Promise.resolve({ kind: 'success' as const }))
-  const shell = new SessionInputShell({ actx: {} as Context, defaultSink: sink, commandAttachments: { serialize: () => Promise.resolve([]), release: () => {}, unsupportedNotice: (token: string) => `${token.trim()} attachments-unsupported` } })
+  const shell = new SessionInputShell({ composerBlock, actx: {} as Context, defaultSink: sink, commandAttachments: { serialize: () => Promise.resolve([]), release: () => {}, unsupportedNotice: (token: string) => `${token.trim()} attachments-unsupported` } })
   return { wiring: shell, sink, shell }
 }
 
@@ -145,7 +145,7 @@ function mount(
     /** Insert a first-level subagent between the root and selected child. */
     nestedSubagent?: boolean
     /** A composer block another plugin raised for this session. */
-    composerBlock?: { reason: string }
+    composerBlock?: { reason: string; sendOnly?: boolean }
     /** Mutable view ledger used by registration-order regressions. */
     viewTabs?: ViewTab[]
     /** Persisted ids of unpinned View tabs. */
@@ -191,7 +191,7 @@ function mount(
   )
   const store = createConversationStore().create()
   store.actions.setDraft('ordinary draft')
-  const { wiring, sink } = fakeWiring()
+  const { wiring, sink } = fakeWiring(() => options.composerBlock)
   wiring.setDraft(store.store.getSnapshot().draft)
   const useInput = bindSnapshotSelector(wiring.state)
   const inputActions = wiring.actions
@@ -438,7 +438,7 @@ describe('Hero chrome', () => {
   it('renders the English preview badge through the hero locale seat', () => {
     const renderSlot = vi.fn<(key: string, owner: object, opts?: { fallback?: ReactNode }) => ReactNode>(() => null)
     const view = render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={renderSlot as never} />)
-    expect(view.getByText('Into the Unknown')).toBeTruthy()
+    expect(view.getByText(en['hero.headline'])).toBeTruthy()
     expect(view.getByText('Preview')).toBeTruthy()
     expect(renderSlot).toHaveBeenCalledOnce()
     expect(renderSlot.mock.calls[0]?.[0]).toBe('conversation.hero.brand.mark')
@@ -450,7 +450,7 @@ describe('Hero chrome', () => {
   it('shows an owner headline instead of the default headline and preview badge', () => {
     const view = render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={(() => null) as never} headline="Review demo #42" />)
     expect(view.getByText('Review demo #42')).toBeTruthy()
-    expect(view.queryByText('Into the Unknown')).toBeNull()
+    expect(view.queryByText(en['hero.headline'])).toBeNull()
     expect(view.queryByText('Preview')).toBeNull()
   })
 })
@@ -502,6 +502,27 @@ describe('ConversationRoot resident composer', () => {
     const seat = (key: string) => b.seatOwners.filter(call => call.key === key).at(-1)?.owner
     expect(seat('conversation.input.model')).toEqual({ locked: false })
     expect(seat('conversation.input.plan')).toEqual({ locked: true })
+  })
+
+  it('keeps drafts editable and blocks click and Enter until the model is ready', () => {
+    const options: { composerBlock?: { reason: string; sendOnly: boolean } } = {
+      composerBlock: { reason: 'Loading models', sendOnly: true },
+    }
+    const b = mount(sessionSnapshotOf(), undefined, undefined, options)
+    const box = b.view.getByRole('textbox')
+    expect(box.getAttribute('contenteditable')).toBe('true')
+    expect(b.view.getByText('Loading models')).toBeTruthy()
+    act(() => { b.wiring.setDraft('pending draft') })
+    const send = b.view.getByRole('button', { name: '发送消息' })
+    expect(send.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(send)
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(b.sink).not.toHaveBeenCalled()
+    expect(b.wiring.snapshot.draft).toBe('pending draft')
+    delete options.composerBlock
+    b.rerender()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(b.sink).toHaveBeenCalledOnce()
   })
 
   it('lets the no-workspace posture win over a block', () => {
@@ -619,7 +640,7 @@ describe('ConversationRoot resident composer', () => {
     expect(b.slotCalls).not.toContain('conversation.session.header.utilities')
     expect(b.headerFactory).not.toHaveBeenCalled()
     expect(b.slotCalls).not.toContain('conversation.session.header.actions')
-    expect(b.view.getByText('探索未至之境')).toBeTruthy()
+    expect(b.view.getByText(zh['hero.headline'])).toBeTruthy()
     expect(b.view.getByText('预览版')).toBeTruthy()
     expect(b.view.queryByTestId('view-chat')).toBeNull()
     // The same machine-backed textarea is live in the hero, and the
@@ -653,7 +674,7 @@ describe('ConversationRoot resident composer', () => {
     expect(conversationPhase(failed, EMPTY_CONVERSATION_SNAPSHOT)).toBe('engaging')
     const b = mount(failed, undefined, undefined, { summaryBlank: true })
     expect(b.view.container.querySelector('[data-phase]')?.getAttribute('data-phase')).toBe('active')
-    expect(b.view.queryByText('探索未至之境')).toBeNull()
+    expect(b.view.queryByText(zh['hero.headline'])).toBeNull()
   })
 
   it('settling phase: a summary that does not prove the session blank hides the composer while it opens', () => {
@@ -685,7 +706,7 @@ describe('ConversationRoot resident composer', () => {
     // blank the column for the history round-trip.
     const root = b.view.container.querySelector('[data-phase]')
     expect(root?.getAttribute('data-phase')).toBe('hero')
-    expect(b.view.getByText('探索未至之境')).toBeTruthy()
+    expect(b.view.getByText(zh['hero.headline'])).toBeTruthy()
     expect(b.view.getByRole('textbox')).toBeTruthy()
   })
 

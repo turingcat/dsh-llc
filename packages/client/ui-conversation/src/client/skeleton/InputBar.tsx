@@ -156,7 +156,7 @@ export const InputBar = memo(function InputBar({
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   const continuable = subagent?.address.mode === 'continuable'
-  const disabled = removed || inert || !live || blocked !== undefined
+  const disabled = removed || inert || !live || (blocked !== undefined && !blocked.sendOnly)
   const locked = disabled
   // The model seat is the ONE control a block leaves live: every block this
   // contract has is cleared by choosing a model, so locking it too would leave
@@ -382,7 +382,7 @@ export const InputBar = memo(function InputBar({
     && input.phase === 'plain' && retry !== undefined
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
   const primaryDisabled = primaryStops ? stopAction === undefined
-    : (!primaryRetries && empty) || disabled || machineBusy || uploadsPending
+    : blocked !== undefined || (!primaryRetries && empty) || disabled || machineBusy || uploadsPending
   const interruptible = running && steeringAvailable && sending
   const primarySubmitMode = resolveSubmitMode(busyEnter, running, 'enter', steeringAvailable)
   const plainMessageDraft = !empty && input?.phase === 'plain' && !draft.trimStart().startsWith('/')
@@ -400,6 +400,7 @@ export const InputBar = memo(function InputBar({
       stopAction?.()
       return
     }
+    if (blocked !== undefined) return
     if (primaryRetries) {
       retry(retryableFailure)
       return
@@ -470,6 +471,7 @@ export const InputBar = memo(function InputBar({
         {sessionId !== undefined && (
           <div className={css.overlayAnchor} data-composer-overlay>{renderSlot('conversation.input.overlay', {})}</div>
         )}
+        {blocked?.sendOnly === true && <div role="status">{blocked.reason}</div>}
         {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
         {renderSlot('conversation.input.attachments', {
           attachments,

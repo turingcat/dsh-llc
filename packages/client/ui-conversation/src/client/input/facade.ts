@@ -380,7 +380,8 @@ export class SessionInputShell implements SessionInput {
     const session = this.deps.session?.()
     if (session !== undefined && (session.removed
       || (session.subagent !== null && session.subagent.address.mode !== 'continuable'))) return false
-    return this.deps.composerBlock?.() === undefined
+    const block = this.deps.composerBlock?.()
+    return block === undefined || block.sendOnly === true
   }
 
   /** Append ordered attachment ids unless an admission transaction is locked. */
@@ -467,7 +468,7 @@ export class SessionInputShell implements SessionInput {
    * @param allowEmpty - explicitly admit empty continuation input through the default sink.
    */
   submit(mode: InputSubmitMode = 'queue', source?: 'click' | 'enter', allowEmpty = false): void {
-    if (this.disposed) return
+    if (this.disposed || this.deps.composerBlock?.() !== undefined) return
     const timestamp = Date.now()
     let state: MessageSubmissionState | undefined
     if (this.snapshot.phase === 'plain' && (this.snapshot.draft.trim() !== '' || this.attachmentIds.length > 0)) {

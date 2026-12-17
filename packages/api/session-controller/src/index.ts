@@ -72,6 +72,8 @@ export interface Config {
   readonly nativeOpen?: never
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Require a live catalog entry before accepting a prompt. */
+  readonly requireCatalogModel?: boolean
 }
 
 /** Deployment policy after schema defaults have been applied. */
@@ -96,6 +98,7 @@ export class SessionController extends TypertRemoteService {
 
   static Config: z<Config, ResolvedConfig> = z.object({
     nativeOpen: z.never().description('Moved to the workspace-files plugin configuration.'),
+    requireCatalogModel: z.boolean(),
     listWorkSliceMs: z.natural().min(1).default(16),
   })
 
@@ -108,6 +111,7 @@ export class SessionController extends TypertRemoteService {
   private controlState!: SessionControlController
   private listState!: ApiSessionList
   private readonly listWorkSliceMs: number
+  private readonly requireCatalogModel: boolean
   private readonly promotions = new Set<Promise<void>>()
 
   /**
@@ -116,7 +120,9 @@ export class SessionController extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sessionController', { namespace: 'session' })
-    this.listWorkSliceMs = SessionController.Config(config).listWorkSliceMs
+    const policy = SessionController.Config(config)
+    this.listWorkSliceMs = policy.listWorkSliceMs
+    this.requireCatalogModel = policy.requireCatalogModel === true
   }
 
   protected async [Service.init](): Promise<void> {
@@ -124,7 +130,7 @@ export class SessionController extends TypertRemoteService {
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
     this.agents = new ApiSessionAgentController(ctx)
     this.agents.initialize()
-    this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
+    this.commands = new SessionCommandController(ctx, this.agents, process.cwd(), this.requireCatalogModel)
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
       if ('error' in result) throw result.error

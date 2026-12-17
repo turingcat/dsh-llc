@@ -598,6 +598,23 @@ describe('Web session model selection', () => {
     }
   })
 
+  it('rejects a missing gateway before admission and accepts the first prompt once ready', async () => {
+    const { ctx, sessionId, agent } = await harness()
+    const followup = vi.fn()
+    Object.assign(agent, { followup })
+    let selection = { provider: 'missing', model: 'unknown' }
+    const remote = await createSessionTestRemote(ctx, {
+      requireCatalogModel: true, defaultModelSelection: () => selection, cwd: '/tmp',
+    })
+    const prompt = promptRequest({ sessionId, mode: 'queue', content: [{ type: 'text', text: 'hi' }] })
+    expect(await remote.prompt(prompt)).toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
+    expect(followup).not.toHaveBeenCalled()
+    selection = { provider: 'deepseek-official', model: 'deepseek-chat' }
+    expect(await remote.prompt(prompt)).toMatchObject({ ok: true, value: { accepted: true } })
+    expect(followup).toHaveBeenCalledOnce()
+    await ctx.fiber.dispose()
+  })
+
   it('admits an unavailable saved route for execution without rewriting the selection', async () => {
     const { ctx, sessionId, agent } = await harness()
     const followup = vi.fn()

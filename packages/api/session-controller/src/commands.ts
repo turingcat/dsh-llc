@@ -101,6 +101,7 @@ export class SessionCommandController {
 
   /**
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
+   * @param requireCatalogModel - enforce the deployment's model catalog at prompt admission.
    * @param agents - sole owner of create, resume, and Agent composition.
    * @param defaultCwd - project directory used when create names neither a Workspace nor a cwd.
    */
@@ -108,6 +109,7 @@ export class SessionCommandController {
     private readonly ctx: Context,
     private readonly agents: ApiSessionAgentController,
     private readonly defaultCwd: string,
+    private readonly requireCatalogModel = false,
   ) {}
 
   /**
@@ -346,6 +348,11 @@ export class SessionCommandController {
   async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
     const agent = await this.resolveAgent(request.sessionId)
     if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+    if (this.requireCatalogModel) {
+      const selection = agent.model.current() ?? this.ctx.agentDefaultModel.currentSelection()
+      await this.requireModel(selection)
+      if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+    }
     if (request.content.length === 0) {
       try {
         return await agent.runMaintenance(() => {
