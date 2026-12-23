@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs'
 /** Launch the Desktop profile through the Web application and report its URL to Electron. */
 
+import type { Context } from '@deepseek-ai/cordis'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { inspect, parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -55,13 +56,38 @@ function hostSerializeArg(arg: unknown): string {
 }
 
 /** 追加一条 JSONL 到 host 日志文件;任何失败都静默,日志不拖垮业务。 */
-function hostAppendLog(kind: 'error' | 'warn' | 'info', name: string, args: readonly unknown[], ts?: unknown): void {
-  if (hostLogFile === undefined) return
+export function hostAppendLog(
+  kind: 'error' | 'warn' | 'info',
+  name: string,
+  args: readonly unknown[],
+  ts?: unknown,
+  filePath: string | undefined = hostLogFile,
+): void {
+  if (filePath === undefined) return
   try {
     const date = ts instanceof Date ? ts : typeof ts === 'number' ? new Date(ts) : new Date()
     const message = hostRedact(args.map(hostSerializeArg).join(' ').slice(0, 8 * 1024))
-    appendFileSync(hostLogFile, `${JSON.stringify({ time: date.toISOString(), level: kind, source: `host-${name}`, pid: process.pid, message })}\n`, { flush: true })
+    appendFileSync(filePath, `${JSON.stringify({ time: date.toISOString(), level: kind, source: `host-${name}`, pid: process.pid, message })}\n`, { flush: true })
   } catch { /* 忽略 */ }
+}
+
+/**
+ * 将 Host 侧 warn/error 日志导出到 host.jsonl（DSH 0.3.0-rc.2 合并时遗漏了该导出器）。
+ * 未注入 DSH_DESKTOP_LOG_FILE 且未传入自定义 sink 时跳过注册。
+ */
+export function installHostLogExporter(
+  ctx: Pick<Context, 'logger'>,
+  sink: (kind: 'error' | 'warn', name: string, args: readonly unknown[], ts?: unknown) => void = hostAppendLog,
+): (() => Promise<void>) | undefined {
+  if (hostLogFile === undefined && sink === hostAppendLog) return undefined
+  return ctx.logger.exporter({
+    levels: { default: 1 },
+    export: (message) => {
+      if (message.type === 'error' || message.type === 'warn') {
+        sink(message.type, message.name, message.args, message.ts)
+      }
+    },
+  })
 }
 
 // 目录在模块加载时确保一次;uncaughtException 兜底也依赖它已存在。
@@ -223,6 +249,7 @@ async function main(): Promise<void> {
   const { ctx } = await application
   const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
   if (!canPublish()) return
+  installHostLogExporter(ctx)
   ctx.effect(() => () => {
     authentication.signal.removeEventListener('abort', onAuthenticationEnd)
     authentication.dispose()
