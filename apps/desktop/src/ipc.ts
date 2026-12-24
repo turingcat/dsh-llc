@@ -55,6 +55,26 @@ export const DESKTOP_IPC = {
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
 } as const
 
+/** Allowed provenance tags for summarized highlights. */
+export type ReleaseNotesHighlightsSource = 'copilot' | 'curated' | 'fallback'
+
+/** One validated release entry held in main-process updater state. */
+export interface DesktopUpdateReleaseEntry {
+  readonly version: string
+  readonly date: string
+  readonly summary?: string
+  readonly highlights: readonly string[]
+  readonly highlightsSource?: ReleaseNotesHighlightsSource
+  readonly changes: readonly string[]
+}
+
+/** Validated release-notes collection attached to an update candidate. */
+export interface DesktopUpdateReleaseNotesFeed {
+  readonly schemaVersion: 1
+  readonly generatedAt?: string
+  readonly releases: readonly DesktopUpdateReleaseEntry[]
+}
+
 /** Desktop release update state rendered by desktop-owned UI. */
 export type DesktopUpdatePreparationFailureKind = 'stop-failed' | 'tasks-changed' | 'tasks-unavailable' | 'fullscreen-timeout'
 
@@ -70,6 +90,8 @@ export interface DesktopUpdateState {
   readonly preparationFailure?: DesktopUpdatePreparationFailureKind
   /** Current filesystem failure, independent of previous cache cleanup attempts. */
   readonly downloadFailure?: 'space' | 'permission' | 'busy'
+  /** Main-owned validated release notes for the update candidate; never forwarded to product renderers. */
+  readonly releaseNotes?: DesktopUpdateReleaseNotesFeed
 }
 
 /** Classified failure copy selected by the Web locale without exposing raw updater diagnostics. */

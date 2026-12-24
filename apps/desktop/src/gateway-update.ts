@@ -17,9 +17,14 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, open, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, shell } from 'electron'
-import { gt, valid } from 'semver'
+import { gt } from 'semver'
 import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
+import {
+  normalizeStrictSemver,
+  parseGatewayReleaseNotesFeed,
+  type DesktopUpdateReleaseNotesFeed,
+} from './update-release-notes.ts'
 
 /** Minimal fetch type accepting the global fetch and test doubles alike. */
 export type GatewayUpdateFetch = (input: string, init?: RequestInit) => Promise<Response>
@@ -27,9 +32,10 @@ export type GatewayUpdateFetch = (input: string, init?: RequestInit) => Promise<
 /** Coordinator surface consumed by `main.ts`, satisfied by every update source. */
 export interface DesktopUpdateOperations {
   readonly state: DesktopUpdateState
+  readonly revision: number
   check(manual?: boolean): Promise<DesktopUpdateState>
-  download(version: string): Promise<DesktopUpdateState>
-  install(version: string): Promise<DesktopUpdateState>
+  download(version: string, revision?: number): Promise<DesktopUpdateState>
+  install(version: string, revision?: number): Promise<DesktopUpdateState>
   dispose(): void
 }
 
@@ -159,10 +165,33 @@ export interface GatewayDesktopRelease {
   readonly version: string
   readonly downloadUrl: string
   readonly filename: string
+  readonly releaseNotes?: DesktopUpdateReleaseNotesFeed
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Deterministic SHA-256 fingerprint for a gateway release candidate (version, URL, and release-notes content). */
+function gatewayCandidateIdentity(release: GatewayDesktopRelease): string {
+  const payload = {
+    version: release.version,
+    downloadUrl: release.downloadUrl,
+    releaseNotes: release.releaseNotes === undefined
+      ? null
+      : {
+        schemaVersion: release.releaseNotes.schemaVersion,
+        releases: release.releaseNotes.releases.map(entry => ({
+          version: entry.version,
+          date: entry.date,
+          summary: entry.summary ?? null,
+          highlights: entry.highlights,
+          highlightsSource: entry.highlightsSource ?? null,
+          changes: entry.changes,
+        })),
+      },
+  }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 }
 
 /**
@@ -187,10 +216,11 @@ export function parseGatewayDesktopRelease(
   if (data.configured !== true) throw new Error('gateway update: release response has invalid configured flag')
   if (!Array.isArray(data.platforms)) throw new Error('gateway update: release response carries no platforms list')
 
-  const rawReleaseVersion = typeof data.version === 'string' ? data.version.trim().replace(/^[vV]/u, '') : ''
-  if (rawReleaseVersion === '') throw new Error('gateway update: release response carries no version')
-  const normalizedReleaseVersion = valid(rawReleaseVersion)
-  if (normalizedReleaseVersion === null) {
+  if (typeof data.version !== 'string' || data.version.trim() === '') {
+    throw new Error('gateway update: release response carries no version')
+  }
+  const normalizedReleaseVersion = normalizeStrictSemver(data.version)
+  if (normalizedReleaseVersion === undefined) {
     throw new Error('gateway update: release version is not valid SemVer')
   }
 
@@ -225,18 +255,21 @@ export function parseGatewayDesktopRelease(
   if (filenameVersion === undefined) {
     throw new Error('gateway update: installer filename carries no version')
   }
-  const normalizedFilenameVersion = valid(filenameVersion)
-  if (normalizedFilenameVersion === null) {
+  const normalizedFilenameVersion = normalizeStrictSemver(filenameVersion)
+  if (normalizedFilenameVersion === undefined) {
     throw new Error('gateway update: installer filename version is not valid SemVer')
   }
   if (normalizedFilenameVersion !== normalizedReleaseVersion) {
     throw new Error('gateway update: installer filename version does not match release version')
   }
 
+  const releaseNotes = parseGatewayReleaseNotesFeed(data.release_notes)
+
   return {
     version: normalizedReleaseVersion,
     downloadUrl: url.toString(),
     filename: basename,
+    ...(releaseNotes === undefined ? {} : { releaseNotes }),
   }
 }
 
@@ -437,11 +470,12 @@ export interface GatewayUpdateCoordinatorOptions {
  * mirror `DesktopUpdateCoordinator` so `main.ts` can select either source.
  */
 export class GatewayUpdateCoordinator {
-  readonly revision = 0
   readonly configurationFailure = undefined
   readonly selectedChannel = 'nightly' as const
+  private generation = 0
   private current: DesktopUpdateState = { phase: 'idle' }
   private candidate: GatewayDesktopRelease | undefined
+  private candidateFingerprint: string | undefined
   private installerPath = ''
   private downloaded = false
   private disposed = false
@@ -494,6 +528,9 @@ export class GatewayUpdateCoordinator {
   /** Latest observable state; the installer path remains main-process-owned. */
   get state(): DesktopUpdateState { return this.current }
 
+  /** Revision incremented whenever an existing candidate's version, URL, or notes change. */
+  get revision(): number { return this.generation }
+
   /**
    * Poll the gateway pre-release endpoint without downloading, joining any
    * current check; a published release is offered only when its version exceeds
@@ -514,14 +551,17 @@ export class GatewayUpdateCoordinator {
 
   /**
    * @param version - Version shown in the user's download confirmation.
+   * @param revision - Candidate revision captured by the user's confirmation; omitted uses the current candidate.
    * @returns Download readiness or failure, without authorizing installation.
    */
-  async download(version: string): Promise<DesktopUpdateState> {
+  async download(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
+    if (revision !== this.generation) throw new Error('desktop update: download confirmation is stale')
     if (this.downloaded || this.installOperation !== undefined) return this.current
     this.downloadOperation ??= Promise.resolve().then(async () => {
       await this.checkOperation
       this.assertLive()
+      if (revision !== this.generation) throw new Error('desktop update: download confirmation is stale')
       if (this.candidate === undefined) throw new Error('desktop update: no checked update is available')
       if (version !== this.candidate.version) throw new Error('desktop update: download confirmation is stale')
       return await this.doDownload(this.candidate)
@@ -532,16 +572,19 @@ export class GatewayUpdateCoordinator {
   /**
    * Launch or open a downloaded installer after a separate user confirmation.
    * @param version - Exact version displayed in the confirmation, never a renderer-selected URL.
+   * @param revision - Candidate revision captured by the confirmation; omitted uses the current candidate.
    * @returns Installation handoff or a recoverable preparation error.
    */
-  async install(version: string): Promise<DesktopUpdateState> {
+  async install(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
-    if (!this.downloaded || this.downloadOperation !== undefined || this.candidate === undefined
-      || version !== this.candidate.version) throw new Error('desktop update: confirmed target is not ready')
+    if (revision !== this.generation || !this.downloaded || this.downloadOperation !== undefined
+      || this.candidate === undefined || version !== this.candidate.version) {
+      throw new Error('desktop update: confirmed target is not ready')
+    }
     this.installOperation ??= Promise.resolve().then(async () => {
-      this.setState({ phase: 'installing', version })
+      this.setState({ phase: 'installing', version, ...this.releaseNotesField() })
       try {
-        if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version })
+        if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version, ...this.releaseNotesField() })
         this.assertLive()
         await this.launchInstaller(this.installerPath)
         this.assertLive()
@@ -586,6 +629,10 @@ export class GatewayUpdateCoordinator {
     return this.candidate === undefined ? {} : { version: this.candidate.version }
   }
 
+  private releaseNotesField(): { releaseNotes?: DesktopUpdateReleaseNotesFeed } {
+    return this.candidate?.releaseNotes === undefined ? {} : { releaseNotes: this.candidate.releaseNotes }
+  }
+
   private async doCheck(): Promise<DesktopUpdateState> {
     let cleanupAbort: (() => void) | undefined
     let cleanupRace: (() => void) | undefined
@@ -611,12 +658,22 @@ export class GatewayUpdateCoordinator {
       const body = await Promise.race([request, abortRace.promise])
       this.assertLive()
       const release = parseGatewayDesktopRelease(body, this.channel)
-      this.candidate = release !== undefined && gt(release.version, this.currentVersion()) ? release : undefined
+      const nextCandidate = release !== undefined && gt(release.version, this.currentVersion()) ? release : undefined
+      const nextFingerprint = nextCandidate === undefined ? undefined : gatewayCandidateIdentity(nextCandidate)
+      if (this.candidateFingerprint !== undefined && this.candidateFingerprint !== nextFingerprint) {
+        this.generation += 1
+      }
+      this.candidate = nextCandidate
+      this.candidateFingerprint = nextFingerprint
       return this.setState(this.candidate === undefined
         ? { phase: 'idle' }
-        : { phase: 'available', version: this.candidate.version })
+        : { phase: 'available', version: this.candidate.version, ...this.releaseNotesField() })
     } catch (error) {
+      if (this.candidateFingerprint !== undefined) {
+        this.generation += 1
+      }
       this.candidate = undefined
+      this.candidateFingerprint = undefined
       return this.setState(this.failure(error, 'check'))
     } finally {
       cleanupRace?.()
@@ -633,7 +690,7 @@ export class GatewayUpdateCoordinator {
     const filename = gatewayInstallerFilename(release.downloadUrl, release.version, channel)
     const finalPath = join(this.downloadDir, filename)
     const partPath = join(this.downloadDir, `${filename}.${randomUUID()}.part`)
-    this.setState({ phase: 'downloading', version: release.version, percent: 0 })
+    this.setState({ phase: 'downloading', version: release.version, percent: 0, ...this.releaseNotesField() })
     const controller = new AbortController()
     this.downloadAbort = controller
     try {
@@ -663,7 +720,7 @@ export class GatewayUpdateCoordinator {
             const percent = Math.min(100, Math.floor((received / total) * 100))
             if (percent > published) {
               published = percent
-              this.setState({ phase: percent >= 100 ? 'verifying' : 'downloading', version: release.version, percent })
+              this.setState({ phase: percent >= 100 ? 'verifying' : 'downloading', version: release.version, percent, ...this.releaseNotesField() })
             }
           }
         }
@@ -685,7 +742,7 @@ export class GatewayUpdateCoordinator {
         throw new Error(`gateway update: download was truncated (${String(received)} of ${String(total)} bytes)`)
       }
       if (published < 100) {
-        this.setState({ phase: 'verifying', version: release.version })
+        this.setState({ phase: 'verifying', version: release.version, ...this.releaseNotesField() })
       }
 
       const shaAbort = createLinkedTimeoutAbort(this.timeoutMs, controller.signal)
@@ -716,7 +773,7 @@ export class GatewayUpdateCoordinator {
       await rename(partPath, finalPath)
       this.installerPath = finalPath
       this.downloaded = true
-      return this.setState({ phase: 'ready', version: release.version })
+      return this.setState({ phase: 'ready', version: release.version, ...this.releaseNotesField() })
     } catch (error) {
       // The exclusive part file never reached its final name; removal is best-effort.
       try { await unlink(partPath) } catch (removal) {

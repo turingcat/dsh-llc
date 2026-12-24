@@ -299,3 +299,91 @@ it('accepts another response after a keep-open action publishes its next revisio
   expect(respond.mock.calls).toEqual([[1, 1], [2, 1], [3, 2]])
   expect(p.document.body.classList.contains('visible')).toBe(false)
 })
+
+it('renders release notes strictly as plain text, toggles wide layout class, and keeps keyboard focus ring intact', async () => {
+  const css = readFileSync(new URL('../renderer/update-dialog.css', import.meta.url), 'utf8')
+  expect(css).toContain('width: min(380px, calc(100vw - 32px))')
+  expect(css).toContain('main.has-release-notes { width: min(460px, calc(100vw - 32px)); }')
+
+  const p = page('update-dialog')
+  const locale = resolveDesktopLocale('zh-CN')
+  const xssHighlight = '<img src=x onerror="window.compromised=true"> Faster search'
+  const xssChange = '<script>window.compromised=true</script> Reduced latency'
+  const stateWithNotes: UpdateDialogView = {
+    revision: 1,
+    locale: locale.id,
+    title: locale.messages.updateCheckTitle,
+    message: '发现新版本 1.2.0',
+    detail: locale.messages.updateDetail,
+    buttons: [locale.messages.updateDownload],
+    cancelId: 1,
+    closeLabel: locale.messages.updateClose,
+    technicalDetails: '',
+    technicalDetailsLabel: locale.messages.updateTechnicalDetails,
+    releaseNotes: {
+      highlights: [
+        { text: xssHighlight },
+        { text: 'Earlier highlight', version: '1.1.9' },
+      ],
+      versions: [{
+        version: '1.2.0',
+        date: '2026-12-24',
+        summary: '<b>Plain summary</b>',
+        changes: [xssChange],
+      }],
+      omittedVersionCount: 2,
+      highlightsHeading: locale.messages.updateNotesHighlights,
+      detailsHeading: locale.messages.updateNotesDetails,
+      omittedVersionsLabel: '另有 2 个历史版本未展开',
+    },
+  }
+  const respond = vi.fn(async () => {})
+  let publish!: (view: UpdateDialogView | null) => void
+  const api: UpdateDialogApi = {
+    status: async () => stateWithNotes,
+    respond,
+    subscribe: (listener) => { publish = listener; return () => {} },
+  }
+  Object.defineProperty(p.dom.window, 'dshUpdateDialog', { value: api })
+  p.run()
+  await expect.poll(() => p.element('dialog').hidden).toBe(false)
+
+  const dialog = p.element('dialog')
+  const notes = p.element('release-notes')
+  expect(dialog.classList.contains('has-release-notes')).toBe(true)
+  expect(notes.hidden).toBe(false)
+  expect(notes.querySelectorAll('img, script, b, a')).toHaveLength(0)
+  expect(notes.textContent).toContain(xssHighlight)
+  expect(notes.textContent).toContain('v1.1.9')
+  expect(notes.textContent).toContain('<b>Plain summary</b>')
+  expect(notes.textContent).toContain(xssChange)
+  expect(notes.textContent).toContain('另有 2 个历史版本未展开')
+
+  const tab = () => p.document.dispatchEvent(new p.dom.window.KeyboardEvent('keydown', { key: 'Tab', cancelable: true }))
+  tab()
+  expect(p.document.activeElement?.id).toBe('close')
+  tab()
+  expect(p.document.activeElement?.id).toBe('release-notes')
+  tab()
+  expect(p.document.activeElement?.textContent).toBe(locale.messages.updateDownload)
+
+  // Updating to a dialog without releaseNotes clears the container and restores compact width class.
+  publish({
+    revision: 2,
+    locale: locale.id,
+    title: locale.messages.updateCheckTitle,
+    message: locale.messages.updateCurrent,
+    detail: '当前版本：1.2.0',
+    buttons: [locale.messages.updateAcknowledge],
+    cancelId: 0,
+    closeLabel: locale.messages.updateClose,
+    technicalDetails: '',
+    technicalDetailsLabel: locale.messages.updateTechnicalDetails,
+  })
+  expect(dialog.classList.contains('has-release-notes')).toBe(false)
+  expect(notes.hidden).toBe(true)
+  expect(notes.childElementCount).toBe(0)
+
+  p.document.dispatchEvent(new p.dom.window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+  expect(respond).toHaveBeenCalledWith(2, 0)
+})

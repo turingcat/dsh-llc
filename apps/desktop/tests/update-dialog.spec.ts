@@ -267,3 +267,24 @@ it('keeps the same dialog open after revealing a settings file', async () => {
   await f.invoke(UPDATE_DIALOG_IPC.respond, 2)
   expect(await pending).toMatchObject({ response: 2 })
 })
+
+it('forwards optional releaseNotes in dialog status and omits it when absent', async () => {
+  const f = setup()
+  const releaseNotes = {
+    highlights: [{ text: 'Faster file indexing' }],
+    versions: [{ version: '1.2.0', date: '2026-12-24', changes: ['Improved index speed'] }],
+    omittedVersionCount: 0,
+    highlightsHeading: 'Highlights',
+    detailsHeading: 'What’s New',
+    omittedVersionsLabel: '',
+  }
+  const withNotes = f.show(undefined, { releaseNotes })
+  expect(f.invoke(UPDATE_DIALOG_IPC.status)).toMatchObject({ releaseNotes })
+  dialogs!.cancel()
+  await withNotes
+
+  const withoutNotes = f.show()
+  expect(f.invoke(UPDATE_DIALOG_IPC.status)).not.toHaveProperty('releaseNotes')
+  dialogs!.cancel()
+  await withoutNotes
+})

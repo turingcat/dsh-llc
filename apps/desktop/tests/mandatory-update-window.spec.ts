@@ -427,3 +427,27 @@ it('rechecks recovery after an aborted native prompt finishes following a foregr
   expect(native.quit).not.toHaveBeenCalled()
   expect(f.view().policy.blocking).toBe(true)
 })
+
+it('strips releaseNotes from mandatory-update IPC status and state broadcasts', () => {
+  const f = setup('darwin')
+  f.update({
+    phase: 'downloading',
+    version: '1.2.0',
+    percent: 45,
+    releaseNotes: {
+      schemaVersion: 1,
+      releases: [{
+        version: '1.2.0',
+        date: '2026-12-24',
+        highlights: ['Faster indexing'],
+        changes: ['Improved startup'],
+      }],
+    },
+  })
+  const current = f.view()
+  expect(current.update).toEqual({ phase: 'downloading', version: '1.2.0', percent: 45 })
+  expect(current.update).not.toHaveProperty('releaseNotes')
+  const lastBroadcast = window.webContents.send.mock.calls.at(-1)?.[1] as MandatoryUpdateView
+  expect(lastBroadcast.update).toEqual({ phase: 'downloading', version: '1.2.0', percent: 45 })
+  expect(lastBroadcast.update).not.toHaveProperty('releaseNotes')
+})

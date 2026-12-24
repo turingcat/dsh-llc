@@ -223,6 +223,44 @@ describe('gateway desktop release parsing', () => {
     })
   })
 
+  it('parses optional release_notes from /api/desktop/pre-release and silently ignores malformed payloads', () => {
+    const withNotes = preReleaseBody('v1.2.0')
+    ;(withNotes.data as Record<string, unknown>).release_notes = {
+      schema_version: 1,
+      generated_at: '2026-12-24T08:00:00Z',
+      releases: [{
+        version: '1.2.0',
+        date: '2026-12-24',
+        summary: 'Improved startup stability.',
+        highlights: ['Faster workspace launch'],
+        highlights_source: 'copilot',
+        changes: ['Reduced initialization latency'],
+      }],
+    }
+    expect(parseGatewayDesktopRelease(withNotes, 'win-x64')).toMatchObject({
+      version: '1.2.0',
+      releaseNotes: {
+        schemaVersion: 1,
+        generatedAt: '2026-12-24T08:00:00Z',
+        releases: [{
+          version: '1.2.0',
+          date: '2026-12-24',
+          summary: 'Improved startup stability.',
+          highlights: ['Faster workspace launch'],
+          highlightsSource: 'copilot',
+          changes: ['Reduced initialization latency'],
+        }],
+      },
+    })
+
+    const badNotes = preReleaseBody('v1.2.0')
+    ;(badNotes.data as Record<string, unknown>).release_notes = { schema_version: 99, releases: 'invalid' }
+    const parsedBad = parseGatewayDesktopRelease(badNotes, 'win-x64')
+    expect(parsedBad).toBeDefined()
+    expect(parsedBad?.version).toBe('1.2.0')
+    expect(parsedBad?.releaseNotes).toBeUndefined()
+  })
+
   it('accepts signed filenames, case-insensitive names, and percent-encoded URL basenames', () => {
     expect(parseGatewayDesktopRelease(preReleaseBody('1.2.0', {
       'win-x64': [{
@@ -307,6 +345,35 @@ describe('gateway desktop release parsing', () => {
         available: true,
       }],
     }), 'win-x64')).toThrow(/installer filename version is not valid SemVer/u)
+  })
+
+  it('enforces strict SemVer contract on both release version and installer filename version', () => {
+    const forbiddenVectors = [
+      '1.0.0--a',
+      '1.0.0-rc.9007199254740992',
+      '1.0.0-rc.999999999999999999999',
+      'vv1.0.0',
+      '1.0.0+build.1',
+      '01.0.0',
+      '1.0.0-rc.01',
+      '1.0.0-rc.',
+      'v1.0.0\n',
+    ]
+    for (const badVersion of forbiddenVectors) {
+      expect(() => parseGatewayDesktopRelease(preReleaseBody(badVersion), 'win-x64')).toThrow(/not valid SemVer/u)
+
+      const body = preReleaseBody('v1.2.0')
+      const winPlatform = (body.data as { platforms: { id: string; files: { filename: string; url: string }[] }[] })
+        .platforms.find(item => item.id === 'win-x64')!
+      const file = winPlatform.files[0]!
+      file.filename = file.filename.replace('1.2.0', badVersion)
+      file.url = file.url.replace('1.2.0', encodeURIComponent(badVersion))
+      expect(() => parseGatewayDesktopRelease(body, 'win-x64')).toThrow(/not valid SemVer|carries no version/u)
+    }
+
+    expect(parseGatewayDesktopRelease(preReleaseBody('v1.2.2-rc.10'), 'win-x64')?.version).toBe('1.2.2-rc.10')
+    expect(parseGatewayDesktopRelease(preReleaseBody('1.0.0-rc.9007199254740991'), 'win-x64')?.version).toBe('1.0.0-rc.9007199254740991')
+    expect(parseGatewayDesktopRelease(preReleaseBody('1.2.2'), 'win-x64')?.version).toBe('1.2.2')
   })
 
   it('rejects malformed URLs and malformed release envelopes', () => {
@@ -762,5 +829,110 @@ describe('gateway update coordinator', () => {
       preparationFailure: 'stop-failed',
       technicalDetails: 'shutdown acknowledged false',
     })
+  })
+
+  it('propagates releaseNotes across available, downloading, verifying, ready, and installing states and clears on idle', async () => {
+    const notesPayload = {
+      schema_version: 1,
+      generated_at: '2026-12-24T08:00:00Z',
+      releases: [{
+        version: '1.1.0',
+        date: '2026-12-24',
+        highlights: ['Smoother update experience'],
+        highlights_source: 'copilot',
+        changes: ['Display release highlights before download'],
+      }],
+    }
+    const body = preReleaseBody('v1.1.0')
+    ;(body.data as Record<string, unknown>).release_notes = notesPayload
+    const f = await fixture({ release: () => jsonResponse(body) })
+    const checked = await f.coordinator.check()
+    expect(checked.phase).toBe('available')
+    expect(checked.releaseNotes?.releases[0]?.highlights).toEqual(['Smoother update experience'])
+
+    const platforms = (body.data as { platforms: { id: string; files: { filename: string }[] }[] }).platforms
+    const filename = platforms.find(p => p.id === 'win-x64')!.files[0]!.filename
+    const payload = [[1, 2], [3, 4]]
+    f.fetchImpl
+      .mockResolvedValueOnce(downloadResponse(payload, 4))
+      .mockResolvedValueOnce(checksumResponse(payload, filename))
+    const ready = await f.coordinator.download('1.1.0')
+    expect(ready.phase).toBe('ready')
+    expect(ready.releaseNotes?.releases[0]?.version).toBe('1.1.0')
+    expect(f.states.filter(s => s.phase === 'downloading' || s.phase === 'verifying').every(
+      s => s.releaseNotes?.releases[0]?.version === '1.1.0',
+    )).toBe(true)
+
+    f.beforeRestart.mockResolvedValueOnce(false)
+    const declined = await f.coordinator.install('1.1.0')
+    expect(declined.phase).toBe('ready')
+    expect(declined.releaseNotes?.releases[0]?.version).toBe('1.1.0')
+    expect(f.states.find(s => s.phase === 'installing')?.releaseNotes?.releases[0]?.version).toBe('1.1.0')
+
+    const idleFixture = await fixture({ release: () => jsonResponse(preReleaseBody('v1.0.0')) })
+    expect(await idleFixture.coordinator.check()).toEqual({ phase: 'idle' })
+  })
+
+  it('preserves revision for identical same-version polls and invalidates stale confirmations when URL or releaseNotes change', async () => {
+    const makeBody = (signed: boolean, highlight: string): Record<string, unknown> => {
+      const body = preReleaseBody('v1.1.0')
+      const data = body.data as {
+        platforms: { id: string; files: { format: string; filename: string; url: string; available: boolean }[] }[]
+        release_notes?: unknown
+      }
+      if (signed) {
+        const win = data.platforms.find(p => p.id === 'win-x64')!.files[0]!
+        win.filename = win.filename.replace('-unsigned.exe', '.exe')
+        win.url = win.url.replace('-unsigned.exe', '.exe')
+      }
+      data.release_notes = {
+        schema_version: 1,
+        generated_at: '2026-12-24T08:00:00Z',
+        releases: [{
+          version: '1.1.0',
+          date: '2026-12-24',
+          highlights: [highlight],
+          highlights_source: 'copilot',
+          changes: [highlight],
+        }],
+      }
+      return body
+    }
+
+    let currentResponse = makeBody(false, 'Initial highlight')
+    const f = await fixture({ release: () => jsonResponse(currentResponse) })
+
+    // First discovery establishes candidate and initial revision.
+    await f.coordinator.check()
+    const rev0 = f.coordinator.revision
+
+    // Identical poll keeps revision unchanged so open confirmation stays valid.
+    await f.coordinator.check()
+    expect(f.coordinator.revision).toBe(rev0)
+
+    // Same version with changed releaseNotes advances revision and rejects stale confirmation.
+    currentResponse = makeBody(false, 'Updated highlight')
+    await f.coordinator.check()
+    const rev1 = f.coordinator.revision
+    expect(rev1).toBe(rev0 + 1)
+    await expect(f.coordinator.download('1.1.0', rev0)).rejects.toThrow(/stale/u)
+
+    // Same version with changed downloadUrl (unsigned -> signed) advances revision and rejects stale confirmation.
+    currentResponse = makeBody(true, 'Updated highlight')
+    await f.coordinator.check()
+    const rev2 = f.coordinator.revision
+    expect(rev2).toBe(rev1 + 1)
+    await expect(f.coordinator.download('1.1.0', rev1)).rejects.toThrow(/stale/u)
+
+    // Confirming with the latest revision succeeds.
+    const platforms = (currentResponse.data as { platforms: { id: string; files: { filename: string }[] }[] }).platforms
+    const signedFilename = platforms.find(p => p.id === 'win-x64')!.files[0]!.filename
+    const payload = [[1, 2]]
+    f.fetchImpl
+      .mockResolvedValueOnce(downloadResponse(payload, 2))
+      .mockResolvedValueOnce(checksumResponse(payload, signedFilename))
+    const ready = await f.coordinator.download('1.1.0', rev2)
+    expect(ready.phase).toBe('ready')
+    await expect(f.coordinator.install('1.1.0', rev1)).rejects.toThrow(/not ready/u)
   })
 })

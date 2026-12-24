@@ -51,6 +51,7 @@ const harness = await vi.hoisted(async () => {
   let embeddedPolicy: unknown
   let closeWindowsOnQuit = false
   let updateState: DesktopUpdateState = { phase: 'idle' }
+  let updateRevision = 0
   let platformDisposeDeferred: ReturnType<typeof deferred> | undefined
   // The native Platform view owns persistent browser storage; Desktop startup tests replace it so
   // each quit can control when that cleanup settles.
@@ -212,6 +213,8 @@ const harness = await vi.hoisted(async () => {
     ipcOn: vi.fn<(channel: string, listener: (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => void) => void>(),
     get updateState() { return updateState },
     set updateState(value: DesktopUpdateState) { updateState = value },
+    get updateRevision() { return updateRevision },
+    set updateRevision(value: number) { updateRevision = value },
     get prepareUpdate() { return prepareUpdate! },
     set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
     get publishUpdate() { return publishUpdate! },
@@ -253,6 +256,7 @@ const harness = await vi.hoisted(async () => {
       prepareUpdate = undefined
       publishUpdate = undefined
       updateState = { phase: 'idle' }
+      updateRevision = 0
       updateCheck.mockReset().mockImplementation(async () => updateState)
       loginShell.mockReset().mockImplementation(base => readLoginShell(base))
       updateDownload.mockReset().mockImplementation(async () => updateState)
@@ -349,7 +353,7 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
     harness.publishUpdate = publish
   }
   selectedChannel = 'nightly'
-  revision = 0
+  get revision() { return harness.updateRevision }
   get state() { return harness.updateState }
   readonly check = harness.updateCheck
   readonly download = harness.updateDownload
@@ -1637,6 +1641,109 @@ describe('desktop main startup', () => {
     expect(harness.updateInstall).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
     await harness.updateCheck()
     expect(harness.updateInstall).toHaveBeenCalledOnce()
+  })
+
+  it('shows release notes before downloading when opening from the indicator with notes, and passes compact notes to ready confirmation', async () => {
+    const host = await readyForUpdate()
+    vi.spyOn(harness.app, 'getVersion').mockReturnValue('1.0.0')
+    const feed = {
+      schemaVersion: 1 as const,
+      generatedAt: '2026-12-24T08:00:00Z',
+      releases: [
+        {
+          version: '1.2.0',
+          date: '2026-12-24',
+          highlights: ['Faster document preview'],
+          highlightsSource: 'copilot' as const,
+          changes: ['Optimize file preview pipeline'],
+        },
+        {
+          version: '1.1.0',
+          date: '2026-12-20',
+          highlights: ['Improved offline reliability'],
+          highlightsSource: 'copilot' as const,
+          changes: ['Retry transient network errors'],
+        },
+      ],
+    }
+    harness.updateState = { phase: 'available', version: '1.2.0', releaseNotes: feed }
+
+    // Dismissing the notes confirmation prevents download.
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+    const promptOptions = harness.dialog.showMessageBox.mock.calls.at(-1)?.[0] as {
+      message?: string
+      releaseNotes?: { highlights: { text: string; version?: string }[]; versions: { version: string }[] }
+    }
+    expect(promptOptions.message).toBe(en.updateAvailable.replace('{version}', '1.2.0'))
+    expect(promptOptions.releaseNotes?.highlights).toEqual([
+      { text: 'Faster document preview' },
+      { text: 'Improved offline reliability', version: '1.1.0' },
+    ])
+    expect(promptOptions.releaseNotes?.versions.map(v => v.version)).toEqual(['1.2.0', '1.1.0'])
+
+    // Confirming starts download.
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.2.0', 0)
+
+    // Ready confirmation without active tasks includes compact highlights only.
+    harness.updateState = { phase: 'ready', version: '1.2.0', releaseNotes: feed }
+    host.updateTasks.mockResolvedValueOnce(false)
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
+    await expect(harness.prepareUpdate()).resolves.toBe(false)
+    const readyOptions = harness.dialog.showMessageBox.mock.calls.at(-1)?.[0] as {
+      releaseNotes?: { highlights: { text: string; version?: string }[]; versions: unknown[] }
+    }
+    expect(readyOptions.releaseNotes?.highlights).toHaveLength(2)
+    expect(readyOptions.releaseNotes?.versions).toEqual([])
+
+    // Ready confirmation with active tasks omits releaseNotes to keep the warning focused.
+    host.updateTasks.mockResolvedValueOnce(true)
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
+    await expect(harness.prepareUpdate()).resolves.toBe(false)
+    const activeOptions = harness.dialog.showMessageBox.mock.calls.at(-1)?.[0] as { releaseNotes?: unknown }
+    expect(activeOptions.releaseNotes).toBeUndefined()
+  })
+
+  it('rejects a stale confirmation when revision advances while the dialog is open and strips releaseNotes from mandatory IPC', async () => {
+    harness.embeddedPolicy = {
+      origin: 'https://policy.example.com',
+      allowedPageOrigins: ['https://downloads.example.com'],
+    }
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ code: 0, data: { biz_code: 0, biz_data: null } })))
+    await readyForUpdate()
+    vi.spyOn(harness.app, 'getVersion').mockReturnValue('1.0.0')
+    const feed = {
+      schemaVersion: 1 as const,
+      releases: [{
+        version: '1.2.0',
+        date: '2026-12-24',
+        highlights: ['Initial highlight'],
+        changes: ['Initial change'],
+      }],
+    }
+    harness.updateState = { phase: 'available', version: '1.2.0', releaseNotes: feed }
+
+    // Advance revision while the user is reading the confirmation dialog: must not start download with stale revision.
+    const dialogDeferred = Promise.withResolvers<Electron.MessageBoxReturnValue>()
+    harness.dialog.showMessageBox.mockReturnValueOnce(dialogDeferred.promise)
+    const opening = invoke(DESKTOP_IPC.updatesOpen, 'app') as Promise<void>
+    await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalled() })
+    harness.updateRevision = 1
+    dialogDeferred.resolve({ response: 0, checkboxChecked: false })
+    await opening
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+
+    // Mandatory IPC status must not carry releaseNotes even when updateState includes them.
+    const mandatoryEvent = process.platform === 'win32'
+      ? { sender: harness.windows[0]!.webContents, senderFrame: harness.windows[0]!.webContents.mainFrame }
+      : undefined
+    if (mandatoryEvent !== undefined) {
+      const mandatoryView = harness.handlers.get(MANDATORY_IPC.status)!(mandatoryEvent) as { update: Record<string, unknown> }
+      expect(mandatoryView.update).not.toHaveProperty('releaseNotes')
+    }
   })
 
   it('does not lock or stop tasks when restart confirmation is dismissed', async () => {

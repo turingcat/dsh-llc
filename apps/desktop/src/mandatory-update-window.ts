@@ -11,11 +11,14 @@ import { DesktopUpdateAttention } from './update-attention.ts'
 /** A renderer action never carries a URL or authorizes a different version. */
 export type MandatoryUpdateAction = 'refresh' | 'download' | 'install' | 'later' | 'page' | 'copy'
 
+/** Updater state forwarded over mandatory-update IPC without redundant release-notes feeds. */
+export type MandatoryUpdateState = Omit<DesktopUpdateState, 'releaseNotes'>
+
 /** Combined view rendered as text by the shell-owned page. */
 export interface MandatoryUpdateView {
   readonly locale: DesktopLocale
   readonly policy: DesktopPolicyState
-  readonly update: DesktopUpdateState
+  readonly update: MandatoryUpdateState
   readonly error?: string
   readonly confirmation?: { readonly version: string; readonly active: boolean; readonly revision: number }
   readonly deferred: boolean
@@ -346,7 +349,8 @@ export class DesktopMandatoryUpdateWindow {
       ? { ...this.options.locale, messages: { ...this.options.locale.messages,
         mandatoryReadyDetail: this.options.locale.messages.updateDownloadedDetailWindows } }
       : this.options.locale
-    return { locale, policy: this.options.policy(), update: this.options.update(),
+    const { releaseNotes: _releaseNotes, ...update } = this.options.update()
+    return { locale, policy: this.options.policy(), update,
       deferred: this.deferred,
       ...(this.confirmation === undefined ? {}
         : { confirmation: { version: this.confirmation.version, active: this.confirmation.active, revision: this.confirmation.revision } }),

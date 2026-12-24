@@ -59,3 +59,16 @@ it('offers actionable filesystem recovery without exposing paths in the indicato
     }
   }
 })
+
+it('omits releaseNotes from Web status presentations so dialog content remains main-owned', () => {
+  const presentation = presentDesktopUpdate({
+    phase: 'available',
+    version: '1.2.0',
+    releaseNotes: {
+      schemaVersion: 1,
+      releases: [{ version: '1.2.0', date: '2026-12-24', highlights: ['Faster startup'], changes: ['Trimmed init'] }],
+    },
+  })
+  expect(presentation).toEqual({ phase: 'available', version: '1.2.0' })
+  expect(presentation).not.toHaveProperty('releaseNotes')
+})

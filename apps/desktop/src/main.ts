@@ -73,6 +73,7 @@ import { DesktopPolicyTestAuth } from './policy-test-auth.ts'
 import { readDesktopSettings } from './settings.ts'
 import { readDesktopLocaleCache, writeDesktopLocaleCache } from './locale-cache.ts'
 import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.ts'
+import { selectCompactReleaseNotesForReady, selectReleaseNotesForUpgrade } from './update-release-notes.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { resolveDesktopRuntimeExtensionConfig, DEFAULT_DESKTOP_PRODUCT_ID } from './desktop-manifest-config.ts'
@@ -877,6 +878,12 @@ async function main(): Promise<void> {
     ? (typeof manifest.dshGatewayUpdateOrigin === 'string' ? manifest.dshGatewayUpdateOrigin : undefined)
     : process.env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN)
   const manualGatewayInstaller = gatewayUpdateOrigin !== undefined && process.platform !== 'win32'
+  const updateNotesLabels = () => ({
+    highlightsHeading: locale.messages.updateNotesHighlights,
+    detailsHeading: locale.messages.updateNotesDetails,
+    formatOmittedVersions: (count: number) =>
+      formatDesktopMessage(locale.messages.updateNotesOmittedVersions, { count: String(count) }),
+  })
   const beforeUpdateRestart = async (): Promise<boolean> => {
     await commandManager.idle()
     await workspaceRecovery
@@ -892,10 +899,19 @@ async function main(): Promise<void> {
       process.platform,
       manualGatewayInstaller,
     )
-    const confirmation: Electron.MessageBoxOptions = {
+    const readyNotes = active || updates.state.version === undefined
+      ? undefined
+      : selectCompactReleaseNotesForReady(
+        updates.state.releaseNotes,
+        app.getVersion(),
+        updates.state.version,
+        updateNotesLabels(),
+      )
+    const confirmation: UpdateDialogOptions = {
       type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
       message: active ? locale.messages.updateActiveTasks : ready.message,
       detail: active ? locale.messages.updateActiveTasksDetail : ready.detail,
+      ...(readyNotes === undefined ? {} : { releaseNotes: readyNotes }),
       buttons: active
         ? [locale.messages.updateStopTasks, locale.messages.updateLater]
         : [manualGatewayInstaller ? locale.messages.openInstaller : locale.messages.installAndRestart],
@@ -1301,7 +1317,8 @@ async function main(): Promise<void> {
       let progress: Promise<unknown> | undefined
       try {
         let state = updates.state
-        const revision = updates.revision
+        const startRevision = updates.revision
+        const isGateway = updates instanceof GatewayUpdateCoordinator
         if (manual || state.phase === 'idle' || (state.phase === 'error' && state.failedOperation === 'check')) {
           controller = new AbortController()
           ordinaryDialogs.add(controller)
@@ -1313,7 +1330,8 @@ async function main(): Promise<void> {
           }
           state = await updateSchedule.check(true)
         }
-        if (revision !== updates.revision) return
+        if (!isGateway && startRevision !== updates.revision) return
+        const revision = updates.revision
         if (isMandatory()) { mandatoryUI?.focus(); return }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
@@ -1330,17 +1348,30 @@ async function main(): Promise<void> {
           return
         }
         if (state.phase !== 'available' && !(state.phase === 'error' && state.failedOperation === 'download')) return
-        if (manual) {
+        let promptRevision = revision
+        const isAvailable = state.phase === 'available'
+        let dialogNotes = (isAvailable || manual) && state.version !== undefined
+          ? selectReleaseNotesForUpgrade(state.releaseNotes, app.getVersion(), state.version, updateNotesLabels())
+          : undefined
+        const requireConfirmation = manual || (isAvailable && dialogNotes !== undefined)
+        while (requireConfirmation) {
           const result = await ordinaryMessageBox({ title: locale.messages.updateCheckTitle,
             message: formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' }),
             detail: locale.messages.updateDetail,
+            ...(dialogNotes === undefined ? {} : { releaseNotes: dialogNotes }),
             buttons: [locale.messages.updateDownload], cancelId: 1 })
           if (result.response !== 0) return
+          if (promptRevision === updates.revision) break
+          if (!isGateway) return
+          state = updates.state
+          if (state.phase !== 'available' || state.version === undefined || isMandatory()) return
+          promptRevision = updates.revision
+          dialogNotes = selectReleaseNotesForUpgrade(state.releaseNotes, app.getVersion(), state.version, updateNotesLabels())
         }
         if (!isMandatory() && state.version !== undefined) {
           controller?.abort()
           failedOperation = 'download'
-          await showUpdateFailure(await downloadUpdate(state.version, revision))
+          await showUpdateFailure(await downloadUpdate(state.version, promptRevision))
         }
       } finally {
         controller?.abort()
@@ -1882,7 +1913,11 @@ async function main(): Promise<void> {
       overlays: updateOverlays,
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
       allowedPageOrigins: policyConfig.allowedPageOrigins, parent: () => mainWindow,
-      policy: () => policy.state, update: () => updates.state,
+      policy: () => policy.state,
+      update: () => {
+        const { releaseNotes: _releaseNotes, ...state } = updates.state
+        return state
+      },
       refresh: async () => {
         if (channelState?.error !== undefined) await showConfigurationError()
         if (channelState?.error === undefined) await Promise.all([checkPolicyManually(), updateSchedule.check(true)])
