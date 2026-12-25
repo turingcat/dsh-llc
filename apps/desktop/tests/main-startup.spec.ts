@@ -1746,6 +1746,131 @@ describe('desktop main startup', () => {
     }
   })
 
+  // 自动检查发现新版本时的主动弹窗：每版本一次、点击后才下载。
+  // @author logic
+  // @date 2026-12-24
+  it.each([['en-US', en], ['zh-CN', zh]] as const)('announces a discovered update once per version and only downloads on request (%s)', async (language, messages) => {
+    vi.spyOn(harness.app, 'getPreferredSystemLanguages').mockReturnValue([language])
+    await readyWorkspace()
+    harness.dialog.showMessageBox.mockClear()
+    harness.updateState = { phase: 'available', version: '1.0.1-nightly.1' }
+    harness.publishUpdate(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+    const { title, message, detail, buttons, cancelId } = harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions
+    expect(message).toBe(messages.updateAvailable.replace('{version}', '1.0.1-nightly.1'))
+    await expect(JSON.stringify({ title, message, detail, buttons, cancelId }, null, 2) + '\n')
+      .toMatchFileSnapshot(`./expected/update-announcement-${language}.json`)
+    // 同一版本的后续发布不再弹出；更高版本出现后再次提示。
+    harness.publishUpdate(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+    harness.updateState = { phase: 'available', version: '1.0.2-nightly.1' }
+    harness.publishUpdate(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
+  it('downloads the currently offered update after its announcement is accepted', async () => {
+    const host = await readyWorkspace()
+    harness.updateState = { phase: 'available', version: '1.0.1-nightly.1' }
+    harness.updateDownload.mockImplementation(async (version) => { harness.updateState = { phase: 'ready', version }; return harness.updateState })
+    // 与真实协调器一致：安装前先经独立的任务确认，用户关闭确认即保持就绪、不停止 Host。
+    harness.updateInstall.mockImplementationOnce(async () => { await harness.prepareUpdate(); return harness.updateState })
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValue({ response: 1 })
+    harness.publishUpdate(harness.updateState)
+    await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2) })
+    expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
+    expect(harness.updateInstall).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1', 0)
+    // 弹窗本身只授权下载：安装仍需通过原有的重启确认。
+    expect(harness.dialog.showMessageBox.mock.calls[1]![0]).toMatchObject({
+      message: en.updateDownloadedTitle.replace('{version}', '1.0.1-nightly.1'), buttons: [en.installAndRestart],
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(host.stop).not.toHaveBeenCalled()
+  })
+
+  it('defers the announcement while the workspace window is hidden, destroyed, or showing another shell dialog', async () => {
+    await readyWorkspace()
+    const window = harness.windows[0]!
+    harness.updateState = { phase: 'available', version: '1.0.1-nightly.1' }
+    window.visible = false
+    harness.publishUpdate(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    // Electron 对已销毁窗口的可见性查询会抛错，发布状态时不得因此失败。
+    window.destroyed = true
+    const visibility = vi.spyOn(window, 'isVisible').mockImplementation(() => { throw new TypeError('Object has been destroyed') })
+    expect(() => { harness.publishUpdate(harness.updateState) }).not.toThrow()
+    visibility.mockRestore()
+    window.destroyed = false
+    harness.shellDialog.isOpen = true
+    window.visible = true
+    window.emit('show')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    harness.shellDialog.isOpen = false
+    window.emit('show')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+  })
+
+  it('yields the announcement to a blocking mandatory policy', async () => {
+    harness.embeddedPolicy = { origin: 'https://policy.example.com',
+      allowedPageOrigins: ['https://downloads.example.com'], intervalMs: 10_000, jitter: 0 }
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ code: 500 }, { status: 503 }))
+    vi.stubGlobal('fetch', request)
+    await readyWorkspace()
+    await vi.advanceTimersByTimeAsync(0)
+    const announced = Promise.withResolvers<AbortSignal>()
+    harness.updateState = { phase: 'available', version: '1.0.1-nightly.1' }
+    harness.dialog.showMessageBox.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => {
+      announced.resolve(signal)
+      return new Promise((resolve) => { signal.addEventListener('abort', () => { resolve({ response: 1 }) }, { once: true }) })
+    })
+    harness.publishUpdate(harness.updateState)
+    const signal = await announced.promise
+    request.mockResolvedValueOnce(Response.json({ code: 40005,
+      data: { show_content: { title: 'Update required', detail: 'Please update' }, desktop_app_link: 'https://downloads.example.com/' } }))
+    // 启动检查失败一次后，策略轮询间隔退避为两倍的 10 秒。
+    await vi.advanceTimersByTimeAsync(20_000)
+    await harness.policyBlocked.promise
+    expect(signal.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+    // 强更阻塞期间再次发布同一版本也不弹出。
+    harness.dialog.showMessageBox.mockClear()
+    harness.publishUpdate(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('lets an in-flight manual check present the discovered update instead of announcing it again', async () => {
+    await readyWorkspace()
+    const checked = Promise.withResolvers<DesktopUpdateState>()
+    harness.updateCheck.mockImplementationOnce(() => checked.promise)
+    const check = applicationMenuItems().find(item => item.label === en.checkUpdatesMenu)!.click as () => void
+    check()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+    harness.updateState = { phase: 'available', version: '1.0.1-nightly.1' }
+    harness.publishUpdate(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+    checked.resolve(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+    expect(harness.dialog.showMessageBox.mock.calls[1]![0]).toMatchObject({
+      message: en.updateAvailable.replace('{version}', '1.0.1-nightly.1'), buttons: [en.updateDownload],
+    })
+    // 用户已对手动检查的结果作出回应，后续发布不再重复弹出。
+    harness.publishUpdate(harness.updateState)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
   it('does not lock or stop tasks when restart confirmation is dismissed', async () => {
     const host = await readyForUpdate()
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })

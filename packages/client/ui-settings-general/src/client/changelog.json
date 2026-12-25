@@ -1,5 +1,19 @@
 [
   {
+    "version": "1.2.2-rc.7",
+    "date": "2026-12-25",
+    "notes": {
+      "zh": [
+        "自动检查发现新版本时弹窗提醒，可直接下载更新或选择稍后更新",
+        "每个版本在应用运行期间只主动提醒一次，选择稍后更新后仍可从左下角的更新标签完成更新"
+      ],
+      "en": [
+        "Automatic checks now announce a new version with a dialog that downloads the update or defers it",
+        "Each version is announced once while the app runs; after choosing to update later, it stays available from the update label in the bottom-left corner"
+      ]
+    }
+  },
+  {
     "version": "1.0.39",
     "date": "2026-12-04",
     "notes": {

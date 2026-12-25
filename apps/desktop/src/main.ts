@@ -788,6 +788,10 @@ async function main(): Promise<void> {
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
     }
+    // 自动检查发现新版本时主动弹窗提示，而不只是刷新左下角状态标签。
+    // @author logic
+    // @date 2026-12-24
+    if (state.phase === 'available') presentUpdateAnnouncement()
     if (state.phase === 'error' && state.failedOperation !== 'check' && state.failedOperation !== 'configuration') {
       if (state.failedOperation === 'install' && fileDragStopped && !quitting) {
         fileDragCleanups.add(installFileDrag())
@@ -1435,6 +1439,39 @@ async function main(): Promise<void> {
     return policy
   }
 
+  // 自动检查发现新版本时主动弹窗：仅靠左下角状态标签不够醒目，用户容易长期停留在旧版本。
+  // 每个版本在本次进程运行内只主动提示一次，选择「稍后更新」或关闭后仍可从左下角标签更新。
+  // 强更界面接管、另一条更新提示正在呈现结果时不重复弹出；主窗口隐藏或已有壳弹窗时暂缓，
+  // 待主窗口下次显示或后续检查再次发现时再提示。下载仍需用户点击，安装沿用原有的独立确认。
+  // @author logic
+  // @date 2026-12-24
+  const announcedUpdates = new Set<string>()
+  const presentUpdateAnnouncement = (): void => {
+    const state = updates.state
+    if (state.phase !== 'available' || state.version === undefined || announcedUpdates.has(state.version)) return
+    if (isMandatory()) return
+    // 手动检查等更新提示会自行向用户呈现同一结果，本版本不再重复弹出。
+    if (promptOperation !== undefined) { announcedUpdates.add(state.version); return }
+    const window = mainWindow
+    if (window === undefined || window.isDestroyed() || !window.isVisible() || updateDialog.isOpen) return
+    announcedUpdates.add(state.version)
+    const version = state.version
+    promptOperation = Promise.resolve().then(async () => {
+      const result = await ordinaryMessageBox({ type: 'info', title: locale.messages.updateTitle,
+        message: formatDesktopMessage(locale.messages.updateAvailable, { version }),
+        detail: locale.messages.updateDetail,
+        buttons: [locale.messages.updateDownload, locale.messages.updateLater], defaultId: 0, cancelId: 1 }, window)
+      if (result.response !== 0 || isMandatory()) return
+      // 弹窗打开期间可能已发布更高版本：下载当前提供的版本，安装确认会再次显示确切版本号。
+      const current = updates.state
+      if (current.phase === 'available' && current.version !== undefined) {
+        await showUpdateFailure(await downloadUpdate(current.version))
+      }
+    }).catch((error: unknown) => showUpdateFailure({ phase: 'error', failedOperation: 'download',
+      message: desktopErrorState(error).message }))
+      .finally(() => { promptOperation = undefined; flushQueuedPolicyAuthentication() })
+  }
+
   const automaticCheck = (): void => {
     if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
     if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
@@ -1670,6 +1707,10 @@ async function main(): Promise<void> {
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
+    // 隐藏期间发现的新版本提示等到窗口再次显示时弹出。
+    // @author logic
+    // @date 2026-12-24
+    window.on('show', presentUpdateAnnouncement)
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return

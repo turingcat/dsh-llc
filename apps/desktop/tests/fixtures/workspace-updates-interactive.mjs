@@ -63,6 +63,7 @@ export async function runInteractiveUpdates({ mainWindow, server, fixture, check
       <style>body{font:16px/1.8 system-ui;padding:24px;color:#222}h2{margin-top:0}strong{color:#165dff}</style>
       <h2>手动升级验收 · 不执行安装器</h2>
       <p>使用本窗口顶部的<strong>更新场景</strong>菜单选择普通更新或强制更新，再到应用里点击下载。</p>
+      <p>应用启动发现新版本时会先弹出更新提示：可直接点击<strong>下载更新</strong>，或选择<strong>稍后更新</strong>后再用菜单演练。</p>
       <p>下载会保持进度，供你查看。回到这里选择<strong>放行当前下载</strong>，才会进入校验和安装确认。</p>
       <p>用<strong>任务状态</strong>菜单添加排队任务，查看安装前的任务警告。失败模式须在下载前选择。</p>
       <p>数据和更新服务器均为本地隔离测试。下载地址为示例地址。关闭此窗口结束演练；重跑命令重置状态。</p>

@@ -57,8 +57,11 @@
   en: 80f8f18b571864b6
   zh: 45af1d593b7e1b64
 /deepseek-harness-desktop/updates:
-  en: 67f615edb169c8c9
-  zh: a03f706c65005486
+  en: ba125ba97ac416a1
+  zh: 9d68954fa37add2b
+/deepseek-harness-desktop/updates/gateway-update-channel:
+  en: 363e7246fb0f4423
+  zh: 8fa9596a12d633d7
 /deepseek-harness-desktop/updates/local-desktop-settings:
   en: 4309fec655fed1a7
   zh: 776a10e90a9ce5da

@@ -1,0 +1,10 @@
+{
+  "title": "HeyBuddy Update",
+  "message": "New version available: 1.0.1-nightly.1",
+  "detail": "Once the download is complete, you can install the update and restart the app.",
+  "buttons": [
+    "Download update",
+    "Update later"
+  ],
+  "cancelId": 1
+}

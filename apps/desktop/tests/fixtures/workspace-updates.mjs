@@ -225,6 +225,14 @@ async function qualify() {
     }
     const cases = ['real-workspace-preload-and-host']
 
+    // 启动自动检查发现新版本时会主动弹出更新提示；自动场景选择“稍后更新”后继续手动检查。
+    // @author logic
+    // @date 2026-12-24
+    const announcement = await dialogWith(messages.updateAvailable.replace('{version}', '0.1.6-nightly.1'))
+    await screenshot(announcement, 'announcement.png')
+    await clickText(announcement, messages.updateLater)
+    cases.push('automatic-update-announcement-deferred')
+
     server.select('hold-check', '0.1.5-rc.1')
     checkMenu.click()
     await server.arrived()

@@ -1,0 +1,10 @@
+{
+  "title": "HeyBuddy 更新",
+  "message": "发现新版本 1.0.1-nightly.1",
+  "detail": "下载完成后，可安装并重启应用。",
+  "buttons": [
+    "下载更新",
+    "稍后更新"
+  ],
+  "cancelId": 1
+}
