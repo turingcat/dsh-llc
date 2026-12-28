@@ -589,7 +589,7 @@ it('offers a started Session that records no preset its choice in the composer u
   }
 }, 120_000)
 
-it.skipIf(MODE === 'record')('keeps the composer chip and its notice out while a new Session sends its first prompt', async () => {
+it.skipIf(MODE === 'record').each(['standard', 'chat'])('sends the first prompt under %s without showing the composer chip or notice', async (preset) => {
   const replayDir = await mkdtemp(join(tmpdir(), 'dsh-web-e2e-preset-first-prompt-'))
   const replayOverride = join(replayDir, 'replay.override.json')
   const doc: ReplayOverrideDoc = [{
@@ -604,7 +604,9 @@ it.skipIf(MODE === 'record')('keeps the composer chip and its notice out while a
   }]
   await writeFile(replayOverride, JSON.stringify(doc))
   const scaffold = await launchWebScaffold({
-    agentPresets: { default: 'standard' }, replayFixture: join(replayDir, 'override-only.jsonl'), replayOverride,
+    extraOverlayPath: fileURLToPath(new URL('../../desktop-host/cordis.patch.yml', import.meta.url)),
+    extraInstallAnchors: [fileURLToPath(new URL('../../desktop-host/package.json', import.meta.url))],
+    agentPresets: { default: 'chat' }, replayFixture: join(replayDir, 'override-only.jsonl'), replayOverride,
   })
   let browser: Browser | undefined
   try {
@@ -615,6 +617,20 @@ it.skipIf(MODE === 'record')('keeps the composer chip and its notice out while a
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await connectFreshWorkspace(page, scaffold.workspaceCwd, 'agent-preset-first-prompt')
     const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+
+    const chat = page.getByRole('radio', { name: 'Chat', exact: true })
+    const work = page.getByRole('radio', { name: 'Work', exact: true })
+    await chat.waitFor()
+    expect(await chat.isChecked()).toBe(true)
+    await composer.fill('First prompt of a new Session')
+    await chat.press('ArrowRight')
+    await expect.poll(() => livePreset(scaffold)).toBe('standard')
+    expect(await work.isChecked()).toBe(true)
+    if (preset === 'chat') {
+      await work.press('ArrowLeft')
+      await expect.poll(() => livePreset(scaffold)).toBe('chat')
+    }
+    expect(await composer.innerText()).toBe('First prompt of a new Session')
 
     // A new Session records its preset and can change it until its first turn starts, and the page stops
     // treating the Session as blank once the prompt is accepted. The chip must stay out in between, so every
@@ -634,15 +650,23 @@ it.skipIf(MODE === 'record')('keeps the composer chip and its notice out while a
       Object.assign(window, { composerPresetElementsAdded: seen })
     })
     const settled = scaffold.whenTurnSettled(30_000)
-    await composer.fill('First prompt of a new Session')
     await composer.press('Enter')
     await page.getByText('Scripted reply.', { exact: true }).waitFor({ timeout: 15_000 })
-    await settled
+    const agent = scaffold.ctx.agents.get(await settled)
+    if (agent === undefined) throw new Error('The first turn has no live Agent')
+    expect(scaffold.ctx.agentPresets.composedPreset(agent.ctx)).toBe(preset)
+    const header = agent.session.requestHeader()
+    expect(header?.config.model).toBe('deepseek-v4-flash')
+    const tools = header?.tools?.map(tool => tool.name)
+    if (preset === 'chat') expect(tools).toEqual(['web_fetch', 'web_search'])
+    else expect(tools).toContain('bash')
 
     const added = await page.evaluate(() => (window as Window & { composerPresetElementsAdded?: string[] }).composerPresetElementsAdded)
     expect(added).toEqual([])
     // The preset is fixed from that turn on, and only the header names it.
-    await page.locator('[class*="titleRow"]').getByText('Standard mode', { exact: true }).waitFor({ timeout: 15_000 })
+    const label = preset === 'chat' ? 'Chat mode' : 'Standard mode'
+    await page.locator('[class*="titleRow"]').getByText(label, { exact: true }).waitFor({ timeout: 15_000 })
+    expect(await page.getByRole('radiogroup').count()).toBe(0)
     expect(await page.getByRole('button', { name: /^Agent preset: / }).count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])

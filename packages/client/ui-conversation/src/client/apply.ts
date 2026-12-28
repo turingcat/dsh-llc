@@ -365,6 +365,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     },
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       hooks: {
+        centeredHeroPreset: config.centeredHeroPreset,
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
       },
       moveDraft: (nextId) => {

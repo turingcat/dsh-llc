@@ -1,6 +1,5 @@
 /**
- * The agent-preset chip on the new-session screen, beside the workspace
- * picker.
+ * The new-session mode switch below the heading or picker in the workspace row.
  *
  * A Session fixes its preset when a turn starts under it: the history is then
  * produced under that preset's tools and the host refuses to swap them. The
@@ -12,7 +11,7 @@
  * Picking stages; the choice reaches a session when one becomes current.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the ui-conversation SlotMap merge (the hero seat).
@@ -20,8 +19,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: the `useMediaQuery` standard prop merge.
 import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
 import type { AgentPresetSeatState } from './seat-store.ts'
-import { presetDisplayText } from './locales.ts'
-import { PresetPicker } from './PresetPicker.tsx'
+import { isBuiltInPreset, presetDisplayText } from './locales.ts'
+import { PresetPicker, PresetRefusal } from './PresetPicker.tsx'
 import css from './AgentPresetSeat.module.css'
 
 /** Registration-side business face for the hero chip and the composer chip. */
@@ -70,12 +69,13 @@ export type AgentPresetSeatProps =
   & InjectFace<AgentPresetSeatInjected>
 
 /**
- * Render the new-session agent-preset chip.
+ * Render the new-session preset control.
  * @param props - composed slot props.
- * @returns The chip and any pending selection refusal, or null outside the main view.
+ * @returns The mode switch or picker and any pending refusal, or null outside the main view.
  */
 export function AgentPresetSeat({
-  sessionId, useSessionRetainInfo, load, select, dismissRefusal, introduced, useAgentPresetSeat, useDeveloperTools, useMediaQuery, t,
+  placement, sessionId, useSessionRetainInfo, load, select, dismissRefusal, introduced,
+  useAgentPresetSeat, useDeveloperTools, useMediaQuery, t,
 }: AgentPresetSeatProps) {
   const developerTools = useDeveloperTools(value => value)
   const state = useAgentPresetSeat(snapshot => snapshot)
@@ -100,7 +100,7 @@ export function AgentPresetSeat({
   useEffect(() => {
     if (!state.introduce || !ready) return
     const characters = Array.from(label)
-    if (characters.length === 0 || reducedMotion) {
+    if (placement === 'headline' || characters.length === 0 || reducedMotion) {
       introduced()
       return
     }
@@ -110,10 +110,19 @@ export function AgentPresetSeat({
       introduced()
     }, INTRO_TEXT_DELAY_MS + (characters.length - 1) * introStaggerMs(characters.length) + INTRO_CHAR_FADE_MS)
     return () => { window.clearTimeout(done) }
-  }, [state.introduce, ready, label, introduced])
+  }, [state.introduce, ready, label, introduced, placement, reducedMotion])
 
   // A refused initial composition still needs its Toast when there is no chip to show.
   if (!main) return null
+
+  if (placement === 'headline') {
+    return (
+      <>
+        {ready && <ModeSwitch state={state} select={select} t={t} currentLabel={label} />}
+        <PresetRefusal error={state.error} dismissRefusal={dismissRefusal} t={t} />
+      </>
+    )
+  }
 
   // One wrapper span: the chip is a flex row with a gap, so loose character
   // spans would each pick up the gap between them.
@@ -152,5 +161,43 @@ export function AgentPresetSeat({
       label={shownLabel}
       t={t}
     />
+  )
+}
+
+/** Native radios change the session's tools while keeping a single shared editor. */
+function ModeSwitch({ state, select, t, currentLabel }: Pick<AgentPresetSeatProps, 'select' | 't'> & {
+  state: AgentPresetSeatState
+  currentLabel: string
+}) {
+  const name = useId()
+  const modes = [
+    { id: 'chat', label: t('heroChat') },
+    { id: 'standard', label: t('heroWork') },
+  ].map(mode => ({
+    ...mode,
+    preset: state.options.find(option => option.id === mode.id && isBuiltInPreset(option)),
+  }))
+  const other = !modes.some(mode => mode.preset?.id === state.current)
+  return (
+    <div className={css.switchStack}>
+      <div className={css.modes} role="radiogroup" aria-label={t('seatHint')} aria-busy={state.busy}>
+        {modes.map(({ id, label, preset }) => (
+          <label key={id} className={css.mode} title={preset && presetDisplayText(preset, t).description}>
+            <input
+              type="radio"
+              aria-label={label}
+              name={name}
+              value={id}
+              checked={preset !== undefined && state.current === id}
+              disabled={preset === undefined}
+              aria-disabled={state.busy || preset === undefined}
+              onChange={() => { if (!state.busy) void select(id) }}
+            />
+            <span aria-hidden="true">{label}</span>
+          </label>
+        ))}
+      </div>
+      {other && <span className={css.current}>{t('composerSeatLabel', { name: currentLabel })}</span>}
+    </div>
   )
 }

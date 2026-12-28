@@ -35,7 +35,11 @@ describe('chat agent preset', () => {
   let tripwire: ReturnType<typeof watchConsole> | undefined
 
   beforeAll(async () => {
-    scaffold = await launchWebScaffold({ replayFixture: FIXTURE, compareReplaySession: true, paceMs: 10 })
+    scaffold = await launchWebScaffold({
+      replayFixture: FIXTURE, compareReplaySession: true, paceMs: 10,
+      extraOverlayPath: fileURLToPath(new URL('../../desktop-host/cordis.patch.yml', import.meta.url)),
+      extraInstallAnchors: [fileURLToPath(new URL('../../desktop-host/package.json', import.meta.url))],
+    })
     disposeInjectedPrompt = scaffold.ctx.systemPrompt.section({
       name: 'test:injected-prompt',
       order: 999,
@@ -105,6 +109,11 @@ describe('chat agent preset', () => {
 
     const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
+    expect(await page.getByRole('radiogroup').count()).toBe(0)
+    await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+    // The scaffold's Standard default applies to the new task, while the recorded task keeps Chat.
+    await page.getByRole('radio', { name: 'Work', checked: true }).waitFor()
+    expect(scaffold.ctx.agentPresets.composedPreset(agentHandle.agent.ctx)).toBe('chat')
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 60_000)

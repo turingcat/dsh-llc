@@ -144,6 +144,7 @@ function mount(
     summaryOrigin?: 'subagent' | 'side'
     /** Insert a first-level subagent between the root and selected child. */
     nestedSubagent?: boolean
+    centeredHeroPreset?: boolean | undefined
     /** A composer block another plugin raised for this session. */
     composerBlock?: { reason: string; sendOnly?: boolean }
     /** Mutable view ledger used by registration-order regressions. */
@@ -382,6 +383,7 @@ function mount(
       ...allowAllAccess,
       useProjection: (() => undefined),
       useComposerBlock: select => select(options.composerBlock),
+      useCenteredHeroPreset: select => select(options.centeredHeroPreset),
       useInput,
       inputActions,
       renderSlot,
@@ -960,6 +962,14 @@ describe('ConversationRoot resident composer', () => {
     // choices are only open before the first message.
     expect(b.slotCalls).toContain('conversation.hero.agentPreset')
     expect(b.slotCalls).toContain('conversation.hero.options')
+  })
+
+  it.each([true, undefined])('places one control before the workspace on Desktop with centeredHeroPreset=%s', (enabled) => {
+    vi.stubGlobal('dshDesktop', { protocolVersion: 1 })
+    const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, { centeredHeroPreset: enabled })
+    const preset = b.view.getByTestId('view-conversation.hero.agentPreset')
+    const workspace = b.view.getByRole('button', { name: '选择工作区' })
+    expect(preset.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('seats the New Session options after the agent-preset chip, and only for a Session', () => {

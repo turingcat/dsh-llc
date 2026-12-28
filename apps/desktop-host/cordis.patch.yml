@@ -1,3 +1,11 @@
+- id: agent-preset-registry
+  config:
+    default: chat
+
+- id: ui-conversation
+  config:
+    centeredHeroPreset: true
+
 - insert:
     - id: remote-config
       name: '@deepseek-ai/dsh-remote-config'

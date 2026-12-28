@@ -1443,7 +1443,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Agent-preset control staged for a New Session.',
     registerOptions: [],
     ownerProps: [
-      '/** Owner share of the Hero agent-preset control. */\nexport interface HeroAgentPresetOwnerProps {\n  /** Marker field: the occupant owns its roster and staged selection. */\n  children?: never\n}',
+      '/** Owner share of the Hero agent-preset control. */\nexport interface HeroAgentPresetOwnerProps {\n  /** The headline has room for a mode switch. The workspace row uses a compact picker. */\n  placement: \'headline\' | \'workspace\'\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -1580,8 +1580,8 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     key: 'conversation.hero.options',
     kind: 'list',
     scope: 'session',
-    summary: 'Compact options right-aligned in the New Session row after the workspace and preset controls; rendered only with a Session.',
-    doc: 'Compact options right-aligned in the New Session row after the workspace and preset controls; rendered only with a Session.',
+    summary: 'Compact options right-aligned in the New Session workspace row, rendered only with a Session.',
+    doc: 'Compact options right-aligned in the New Session workspace row, rendered only with a Session.',
     registerOptions: [
       {
         name: 'id',

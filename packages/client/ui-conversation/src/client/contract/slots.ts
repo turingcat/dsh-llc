@@ -300,7 +300,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'conversation.hero.brand.mark': { kind: 'single'; scope: 'root'; owner: HeroBrandMarkOwnerProps }
     /** Agent-preset control staged for a New Session. */
     'conversation.hero.agentPreset': { kind: 'single'; scope: 'session-maybe'; owner: HeroAgentPresetOwnerProps }
-    /** Compact options right-aligned in the New Session row after the workspace and preset controls; rendered only with a Session. */
+    /** Compact options right-aligned in the New Session workspace row, rendered only with a Session. */
     'conversation.hero.options': { kind: 'list'; scope: 'session' }
     /**
      * Full-width entries above the composer card; fixed overlays must portal to the document body
@@ -427,8 +427,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 /** Owner share of the Hero agent-preset control. */
 export interface HeroAgentPresetOwnerProps {
-  /** Marker field: the occupant owns its roster and staged selection. */
-  children?: never
+  /** The headline has room for a mode switch. The workspace row uses a compact picker. */
+  placement: 'headline' | 'workspace'
 }
 
 /** Header actions derive their state from standard Session props. */
@@ -508,8 +508,12 @@ export interface ConversationInjected {
    * with a submission in flight stays where it is.
    */
   moveDraft: WorkspaceSessionAdopter
-  /** Session-addressed composer block source, or the stable absent source. */
-  hooks: { composerBlock: ObservableSnapshot<ComposerBlock | undefined> }
+  hooks: {
+    /** Session-addressed composer block source, or the stable absent source. */
+    composerBlock: ObservableSnapshot<ComposerBlock | undefined>
+    /** Optional deployment override for the shell's preset placement. */
+    centeredHeroPreset: ObservableSnapshot<boolean | undefined>
+  }
 }
 
 /** Business callbacks injected into the strict Session body. */

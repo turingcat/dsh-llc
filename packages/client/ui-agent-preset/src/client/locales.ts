@@ -7,6 +7,8 @@ export type AgentPresetSettingsKey =
   | PresetGuideKey
   | 'builtInGroup'
   | 'customGroup'
+  | 'heroChat'
+  | 'heroWork'
   | 'seatHint'
   | 'composerSeatHint'
   | 'composerSeatLabel'
@@ -43,6 +45,7 @@ export type AgentPresetSettingsKey =
 /** English copy. */
 export const en: Record<AgentPresetSettingsKey, string> = {
   ...guideEn,
+  heroChat: 'Chat', heroWork: 'Work',
   builtInGroup: 'Built-in', customGroup: 'Custom',
   sectionIntro: 'Choose the agent’s tools and how it works. Use Standard mode for everyday tasks, or Creator mode to add capabilities to DSH.',
 
@@ -96,6 +99,7 @@ export const en: Record<AgentPresetSettingsKey, string> = {
 /** Simplified Chinese copy. */
 export const zh: Record<AgentPresetSettingsKey, string> = {
   ...guideZh,
+  heroChat: '对话', heroWork: '工作',
   builtInGroup: '内置', customGroup: '自定义',
   sectionIntro: '选择 Agent 的工具和工作方式。日常任务用「标准模式」，扩展 DSH 的能力用「创造模式」。',
 
@@ -150,6 +154,7 @@ export type { PresetDisplaySource, PresetDisplayText } from '@deepseek-ai/dsh-ag
 /** Japanese copy, checked against the English keys. */
 export const ja = {
   ...guideJa,
+  heroChat: 'チャット', heroWork: '仕事',
   'builtInGroup': '組み込み',
   'customGroup': 'カスタム',
   'sectionIntro': 'エージェントのツールと動作を選択します。日々のタスクには標準モードを、DSH に機能を追加するにはクリエイターモードを使用してください。',
@@ -191,6 +196,7 @@ export const ja = {
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
   ...guideEs,
+  heroChat: 'Chat', heroWork: 'Trabajo',
   builtInGroup: 'Incorporado', customGroup: 'personalizado',
   sectionIntro: 'Elija las herramientas del agente y cómo funciona. Utilice el modo Estándar para las tareas diarias o el modo Creador para agregar capacidades a DSH.',
 
@@ -244,6 +250,7 @@ export const es = {
 /** French dictionary, checked against the English keys. */
 export const fr = {
   ...guideFr,
+  heroChat: 'Discussion', heroWork: 'Travail',
   builtInGroup: 'Intégré', customGroup: 'Personnalisé',
   sectionIntro: 'Choisissez les outils de l’agent et son fonctionnement. Utilisez le mode Standard pour les tâches quotidiennes ou le mode Créateur pour ajouter des fonctionnalités à DSH.',
 
@@ -297,6 +304,7 @@ export const fr = {
 /** German dictionary, checked against the English keys. */
 export const de = {
   ...guideDe,
+  heroChat: 'Chat', heroWork: 'Arbeit',
   builtInGroup: 'Eingebaut', customGroup: 'Benutzerdefiniert',
   sectionIntro: 'Wählen Sie die Tools des Agenten und deren Funktionsweise aus. Verwenden Sie den Standardmodus für alltägliche Aufgaben oder den Creator-Modus, um DSH Funktionen hinzuzufügen.',
 
@@ -350,6 +358,7 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   ...guideRu,
+  heroChat: 'Чат', heroWork: 'Работа',
   builtInGroup: 'Встроенный', customGroup: 'Пользовательский',
   sectionIntro: 'Выбирайте инструменты агента и то, как они работают. Используйте стандартный режим для повседневных задач или режим Creator, чтобы расширить возможности DSH.',
 
@@ -403,6 +412,7 @@ export const ru = {
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
   ...guidePt,
+  heroChat: 'Conversa', heroWork: 'Trabalho',
   builtInGroup: 'Integrado', customGroup: 'Personalizado',
   sectionIntro: 'Escolha as ferramentas do agente e como funciona. Use o modo Padrão para tarefas diárias ou o modo Criador para adicionar recursos ao DSH.',
 

@@ -59,6 +59,7 @@ function renderSeat(
   session?: { id: string; retainInfo: SessionRetainInfo | undefined },
   enabled = true,
   responsive: ResponsiveHookOptions = {},
+  placement: AgentPresetSeatProps['placement'] = 'workspace',
 ) {
   const store = createSnapshotStore<AgentPresetSeatState>({ ...SEAT_READY, ...state })
   const developerTools = createSnapshotStore(enabled)
@@ -73,6 +74,7 @@ function renderSeat(
   const props = {
     ...actions,
     ...responsiveHooks(responsive),
+    placement,
     sessionId: session === undefined ? undefined : brandString<SessionId>(session.id),
     useDeveloperTools: bindSnapshotSelector(developerTools),
     useAgentPresetSeat: bindSnapshotSelector(store),
@@ -173,6 +175,37 @@ function renderLabel(
   } as unknown as AgentPresetLabelProps)} />)
   return { load, view }
 }
+
+describe('the centered new-session switch', () => {
+  const options = ['chat', 'standard', 'ptc', 'minimal', 'cordis'].map(id => ({ id }))
+
+  it('offers Chat and Work through the seat and reports a refused change', () => {
+    const actions = renderSeat({ options, current: 'chat' }, undefined, undefined, true, {}, 'headline')
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Chat', checked: true })).toBeTruthy()
+    const work = screen.getByRole('radio', { name: 'Work' })
+    fireEvent.click(work)
+    expect(actions.select).toHaveBeenCalledWith('standard')
+    const seat = actions.store.getSnapshot()
+    act(() => { actions.store.set({ ...seat, busy: true, current: 'standard' }) })
+    fireEvent.click(screen.getByRole('radio', { name: 'Chat' }))
+    expect(actions.select).toHaveBeenCalledOnce()
+    act(() => { actions.store.set({ ...seat, error: { preset: { id: 'standard' }, reason: 'Locked' } }) })
+    expect(screen.getByRole('alert').textContent).toContain('Locked')
+    expect(screen.getByRole('radio', { name: 'Chat', checked: true })).toBeTruthy()
+  })
+
+  it('names a saved advanced mode and disables missing or custom replacements', () => {
+    const actions = renderSeat({ options, current: 'cordis', introduce: true }, undefined, undefined, false, {}, 'headline')
+    expect(actions.introduced).toHaveBeenCalledOnce()
+    expect(screen.getByText('Agent preset: Creator mode')).toBeTruthy()
+    expect(screen.getAllByRole('radio', { checked: false })).toHaveLength(2)
+    act(() => { actions.store.set({ ...SEAT_READY, current: 'chat', options: [{ id: 'chat', name: 'Custom' }] }) })
+    expect(screen.getByText('Agent preset: Custom')).toBeTruthy()
+    for (const radio of screen.getAllByRole('radio')) expect(radio.hasAttribute('disabled')).toBe(true)
+  })
+})
 
 describe('the new-session chip', () => {
   it.each([false, true])('offers Standard, Chat, Creator and custom presets with Developer tools %s', (enabled) => {

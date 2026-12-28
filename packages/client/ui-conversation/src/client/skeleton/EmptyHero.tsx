@@ -65,8 +65,10 @@ export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }
 export interface HeroShellProps {
   /** The owner's locale seat, passed down as a plain prop. */
   t: HeroTranslate
-  /** Authorized renderer for the hero brand-mark slot. */
+  /** Authorized renderer for the brand mark and optional mode switch. */
   renderSlot: ConversationContentProps['renderSlot']
+  /** Show the mode switch below the heading when the workspace row omits it. */
+  centeredPreset?: boolean
   /** Text shown instead of the default headline and preview badge. */
   headline?: string | undefined
   /** Overlay content after the stack (modals). */
@@ -127,11 +129,11 @@ function HeroFish({ hovering }: { hovering: boolean }) {
 }
 
 /**
- * Render the hero chrome (headline only; no composer, no workspace row).
+ * Render the hero heading and optional mode switch.
  * @param props - see {@link HeroShellProps}.
  * @returns the centered hero element tree.
  */
-export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps) {
+export function HeroShell({ t, renderSlot, headline, centeredPreset, children }: HeroShellProps) {
   const [hovering, setHovering] = useState(false)
   return (
     <div className={css.root}>
@@ -159,7 +161,7 @@ export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps)
           </span>
         </div>
         <div className={css.body}>
-          {/* The composer remains mounted outside this component. */}
+          {centeredPreset && renderSlot('conversation.hero.agentPreset', { placement: 'headline' })}
         </div>
       </div>
       {children}
