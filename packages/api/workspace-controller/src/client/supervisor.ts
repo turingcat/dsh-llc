@@ -144,6 +144,8 @@ export class WorkspaceStreamSupervisor {
         this.model.replaceBaseline(value)
         this.retryAttempt = 0
       },
+      upsertEnvironment: (environment) => { this.model.upsertEnvironment(environment) },
+      removeEnvironment: (id) => { this.model.removeEnvironment(id) },
       upsertView: (workspace: WorkspaceView) => { this.model.upsertView(workspace) },
       removeView: (workspaceId: WorkspaceId) => { this.model.removeView(workspaceId) },
       replaceOrder: (workspaceIds: readonly WorkspaceId[]) => { this.model.replaceOrder(workspaceIds) },

@@ -1,6 +1,7 @@
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 /** Localized welcome copy and the direct sign-in action. */
 
+import { installLinuxCaption } from './linux-caption.ts'
 import { contextBridge, ipcRenderer } from 'electron'
 import { resolveDesktopLocale } from './locale.ts'
 import { WELCOME_IPC, type WelcomeApi, type WelcomeNotice, type WelcomeSignInResult } from './welcome-api.ts'
@@ -8,6 +9,7 @@ import { WELCOME_IPC, type WelcomeApi, type WelcomeNotice, type WelcomeSignInRes
 const prefix = '--dsh-welcome-locale='
 const locale = process.argv.find(argument => argument.startsWith(prefix))?.slice(prefix.length)
 if (locale === undefined) throw new Error('desktop welcome: missing window locale')
+if (process.platform === 'linux') installLinuxCaption(locale)
 const api: WelcomeApi = {
   ...resolveDesktopLocale(locale),
   analytics: async (eventName, attributes) => {
