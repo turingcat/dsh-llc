@@ -88,7 +88,7 @@ turn/start
                                      reject | enter(messages, startsRequestSeries?)
      reject, or a first enter rewritten empty -> close the turn with no step
      step/start
-     agent/request -> prepareCall (cancellation commits neither system nor users)
+     agent/request -> prepareCall (match optional step defaults to the captured model capabilities)
      commit system/message updates; rebuild the system head after compaction
      append entered messages as user/message; reconcile retained runtime context
      log request/header and request/context as needed

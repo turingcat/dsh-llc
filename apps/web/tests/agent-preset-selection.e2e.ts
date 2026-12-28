@@ -606,7 +606,7 @@ it.skipIf(MODE === 'record').each(['standard', 'chat'])('sends the first prompt 
   const scaffold = await launchWebScaffold({
     extraOverlayPath: fileURLToPath(new URL('../../desktop-host/cordis.patch.yml', import.meta.url)),
     extraInstallAnchors: [fileURLToPath(new URL('../../desktop-host/package.json', import.meta.url))],
-    agentPresets: { default: 'chat' }, replayFixture: join(replayDir, 'override-only.jsonl'), replayOverride,
+    agentPresets: { default: 'chat', desktopModes: { attachmentBytes: 65536 } }, replayFixture: join(replayDir, 'override-only.jsonl'), replayOverride,
   })
   let browser: Browser | undefined
   try {
@@ -658,7 +658,7 @@ it.skipIf(MODE === 'record').each(['standard', 'chat'])('sends the first prompt 
     const header = agent.session.requestHeader()
     expect(header?.config.model).toBe('deepseek-v4-flash')
     const tools = header?.tools?.map(tool => tool.name)
-    if (preset === 'chat') expect(tools).toEqual(['web_fetch', 'web_search'])
+    if (preset === 'chat') expect(tools ?? []).toEqual([])
     else expect(tools).toContain('bash')
 
     const added = await page.evaluate(() => (window as Window & { composerPresetElementsAdded?: string[] }).composerPresetElementsAdded)

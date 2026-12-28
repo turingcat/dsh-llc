@@ -11,11 +11,12 @@ import {
 } from 'react'
 import clsx from 'clsx'
 import type {} from '@deepseek-ai/dsh-agent-team/client'
+import { chatEfforts, deepEfforts, workEfforts } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
-  IconDataOutlineRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
+  IconDataOutlineRegular, IconSparkleRegular, IconWarningOutlineRegular, Input, StateDot, Tag, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: the `useMobile` standard prop merge.
@@ -57,9 +58,9 @@ interface EffortChoice {
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, resolveText, t, renderSlot, useProjection, useMobile, useDocumentPortal }:
+  { desktopMode, locked, available, directory, load, select, resolveText, t, renderSlot, useProjection, useMobile, useDocumentPortal }:
   ModelSelectInjected & PropsLocale<'model'>
-    & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'useProjection' | 'useMobile' | 'useDocumentPortal'>
+    & Pick<PropsRuntime<'conversation.input.model'>, 'desktopMode' | 'locked' | 'useProjection' | 'useMobile' | 'useDocumentPortal'>
     & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.teamIcon' | 'conversation.input.model.options' | 'conversation.input.model.pane'>, 'SessionProvider'>,
 ) {
   const state = useSyncExternalStore(
@@ -115,7 +116,15 @@ export function ModelSelect(
     : choices.findIndex(c => c.group.id === state.current?.provider && c.model.id === state.current.model)
   const currentChoice = choices[selectedIndex]
   const reasoning = currentChoice?.model.reasoning
-  const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
+  const preferred = (order: readonly string[]) => order.find(id => reasoning?.efforts.some(level => level.id === id))
+  const fast = preferred(chatEfforts)
+  const deep = preferred(deepEfforts)
+  const chat = desktopMode === 'chat'
+  const toggle = chat && fast !== undefined && deep !== undefined && fast !== deep
+  const automatic = chat ? fast : desktopMode === 'standard' ? preferred(workEfforts) : undefined
+  const explicit = chat && state.followsProfile ? undefined : state.current?.reasoningEffort
+  const effectiveEffort = explicit ?? automatic ?? reasoning?.defaultEffort
+  const thinking = effectiveEffort !== fast
   const effortLabel = currentChoice === undefined
     ? undefined
     : reasoning === undefined
@@ -407,7 +416,7 @@ export function ModelSelect(
 
   const chooseEffort = (effort: string | undefined): void => {
     if (state.current === null) return
-    if (effectiveEffort === effort) {
+    if ((desktopMode === 'standard' ? explicit : effectiveEffort) === effort) {
       closeAfterSelection()
       return
     }
@@ -424,14 +433,14 @@ export function ModelSelect(
     ? t('trigger.loading')
     : currentChoice?.model.name
       ?? t('trigger.fallback')
-  const showTeam = teamEnabled && !waiting
+  const showTeam = !chat && teamEnabled && !waiting
   const modelsIcon = <IconDataOutlineRegular size={16} />
-  const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
+  const triggerLabel = toggle || effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
   const triggerDescription = showTeam ? `${triggerLabel} · ${t('trigger.team')}` : triggerLabel
   let triggerAria: string
   if (waiting) triggerAria = modelLabel
   else if (currentChoice === undefined) triggerAria = showTeam ? triggerDescription : t('trigger.selectAria')
-  else if (showTeam || effortLabel === undefined) triggerAria = t('trigger.aria', { model: triggerDescription })
+  else if (toggle || showTeam || effortLabel === undefined) triggerAria = t('trigger.aria', { model: triggerDescription })
   else triggerAria = t('trigger.ariaEffort', { model: modelLabel, effort: effortLabel })
   const renderModelLabel = (
     provider: ModelLabelOwner['provider'], model: ModelLabelOwner['model'],
@@ -479,6 +488,20 @@ export function ModelSelect(
         ) event.preventDefault()
       }}
     >
+      {toggle && (
+        <button
+          type="button"
+          className={css.thinking}
+          aria-label={t('thinking')}
+          aria-pressed={thinking}
+          title={t('thinking')}
+          disabled={busy || locked}
+          onClick={() => { chooseEffort(thinking ? fast : deep) }}
+        >
+          <IconSparkleRegular size={15} />
+          <span>{t('thinking')}</span>
+        </button>
+      )}
       <button
         ref={triggerRef}
         type="button"
@@ -510,7 +533,7 @@ export function ModelSelect(
           {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
         </span>
         {showTeam && <span className={css.teamIcon}>{renderSlot('conversation.input.model.teamIcon', { size: 14 })}</span>}
-        {effortLabel !== undefined && <span className={css.triggerCaption}>{effortLabel}</span>}
+        {!toggle && effortLabel !== undefined && <span className={css.triggerCaption}>{effortLabel}</span>}
         {busy
           ? <StateDot state="ongoing" />
           : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && css.chevronOpen)} />}
@@ -541,14 +564,14 @@ export function ModelSelect(
                 </span>
                 <IconChevronRightOutlineRegular className={css.cellChevron} />
               </button>
-              {reasoning !== undefined && (
+              {!toggle && reasoning !== undefined && (
                 <button ref={itemRef()} type="button" role="menuitem" className={css.cell} onClick={() => { drill(EFFORT_PANE) }}>
                   <span className={css.cellLabel}>{t('menu.effort')}</span>
                   <span className={css.cellValue}>{effortLabel}</span>
                   <IconChevronRightOutlineRegular className={css.cellChevron} />
                 </button>
               )}
-              {renderSlot('conversation.input.model.options', { ...controls, openPane: (pane) => { drill({ kind: 'detail', pane }) } })}
+              {!chat && renderSlot('conversation.input.model.options', { ...controls, openPane: (pane) => { drill({ kind: 'detail', pane }) } })}
             </>
           )}
 

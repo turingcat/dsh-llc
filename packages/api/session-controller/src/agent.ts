@@ -1,5 +1,6 @@
 /** Agent activation, composition, and initial model route owned by API Session. */
 
+import { chatEfforts, workEfforts } from './types.ts'
 import type {} from '@deepseek-ai/dsh-fs'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
@@ -314,7 +315,7 @@ export class ApiSessionAgentController {
     }
     return (await this.ctx.agents.resume({
       resumeSessionId: sessionId,
-      agentOptions: this.agentOptions(),
+      agentOptions: this.agentOptions(composition.agentPreset),
       setup: composition.setup,
     })).agent
   }
@@ -369,7 +370,7 @@ export class ApiSessionAgentController {
     try {
       return (await this.ctx.agents.resume({
         resumeSessionId: sessionId,
-        agentOptions: this.agentOptions(),
+        agentOptions: this.agentOptions(composition.agentPreset),
         setup: this.reuseSetup(composition),
       })).agent
     } catch (error: unknown) {
@@ -444,7 +445,7 @@ export class ApiSessionAgentController {
     }
     return (await this.ctx.agents.create({
       sessionId,
-      agentOptions: this.agentOptions(),
+      agentOptions: this.agentOptions(composition.agentPreset),
       meta: {
         cwd: await this.canonical(cwd),
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
@@ -469,15 +470,26 @@ export class ApiSessionAgentController {
 
   /**
    * Agent options every Agent this controller creates or resumes receives.
+   * @param preset - Initial composition for the fallback route before any Session selection.
    * @returns options whose provider, model, and reasoning effort are read from the default selection on each access.
    */
-  agentOptions(): AgentOptions {
+  agentOptions(preset?: string): AgentOptions {
+    const chat = preset === 'chat' && this.ctx.get('agentPresets')?.config.desktopModes !== undefined
     const defaults = this.ctx.agentDefaultModel
     // A Session that records no selection or request follows default changes.
     return {
+      requestDefaults: (agent, step) => {
+        const presets = this.ctx.get('agentPresets')
+        const mode = presets?.desktopMode(agent)
+        const desktop = presets?.config.desktopModes
+        if (mode === 'chat' && desktop) return { efforts: chatEfforts, inlineFileBytes: desktop.attachmentBytes, localTitle: true }
+        if (mode !== 'standard') return {}
+        return { efforts: presets?.complexTask(agent) || step > 2 ? ['high', 'max', 'medium', 'low'] : workEfforts }
+      },
       get provider() { return defaults.currentSelection().provider },
       get model() { return defaults.currentSelection().model },
-      get reasoningEffort() { return defaults.currentSelection().reasoningEffort },
+      get reasoningEffort() { return chat ? undefined : defaults.currentSelection().reasoningEffort },
+      defaultSelection: () => defaults.currentSelection(),
     }
   }
 

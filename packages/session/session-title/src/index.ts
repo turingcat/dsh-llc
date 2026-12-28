@@ -563,8 +563,10 @@ export class SessionTitleService extends Service {
     if (!this.serviceActive()) return
     // A user rename pins the title: no automatic revision may override it.
     if (this.get(session)?.source.kind === 'user') return
+    const agent = this.ctx.agents.get(session.id)
+    const localTitle = agent?.options.requestDefaults?.(agent, 1).localTitle
     const registration = this.registration
-    if (registration !== undefined && !registration.closing) {
+    if (!localTitle && registration !== undefined && !registration.closing) {
       const count = this.titleInputOf(session).count
       const shouldSchedule = registration.provider.automatic === 'all-prompts'
         || (!session.header.isSeeded && session.header.origin !== 'subagent' && count === 1 && this.get(session) === undefined)

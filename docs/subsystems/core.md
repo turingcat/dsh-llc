@@ -251,6 +251,14 @@ interface AgentOptions {
   model?: string
   /** Adapter-owned reasoning effort for the selected provider/model route. */
   reasoningEffort?: ReasoningEffortId | undefined
+  /** Profile choice to restore on returning to a preset with no Session-specific preference. */
+  defaultSelection?: () => Readonly<ModelSelection>
+  /** Per-step defaults. The adapter's declared capabilities and explicit efforts take precedence. */
+  requestDefaults?: (agent: Agent, step: number) => {
+    readonly efforts?: readonly string[]
+    readonly localTitle?: boolean
+    readonly inlineFileBytes?: number
+  }
   /** Maximum output tokens for each conversation-model request. */
   maxTokens?: number
 }
@@ -623,6 +631,20 @@ Source: [`packages/core/agent-loop/src/index.ts`](../../packages/core/agent-loop
 Registry of YAML-declared presets and the revisions live Agents retain.
 
 ```ts cordis-catalog
+/**
+ * Resolve only the desktop modes backed by shipped declarations.
+ * @param agent - Agent whose active composition owns the request.
+ * @returns The mode, or undefined for custom presets and other deployments.
+ */
+desktopMode(agent: Agent): 'chat' | 'standard' | undefined
+
+/**
+ * Read the complexity signal from the latest claimed message.
+ * @param agent - Agent preparing the next step.
+ * @returns Whether the latest human Work prompt requested a complex analysis.
+ */
+complexTask(agent: Agent): boolean
+
 /**
  * Read the preset recorded for a Session, including selections no longer in the roster.
  * @param session - Session whose committed preset selection is read.

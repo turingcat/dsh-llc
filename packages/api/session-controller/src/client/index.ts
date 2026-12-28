@@ -33,6 +33,7 @@ export type {
   SessionProjectionSnapshot,
 } from './sessions/manager.ts'
 export type {} from '@deepseek-ai/dsh-working-directory/types'
+export { chatEfforts, deepEfforts, workEfforts } from '../types.ts'
 export type {
   SessionSearchArchived, SessionSearchFrame, SessionSearchItem, SessionSearchStreamRequest,
 } from '../types.ts'

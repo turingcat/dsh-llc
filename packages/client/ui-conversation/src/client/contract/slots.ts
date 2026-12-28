@@ -418,7 +418,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * --dsh-composer-model-icon-display to block for an occupant's compact display.
      * Fixed overlays must portal to the document body because the docked composer contains them.
      */
-    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps }
+    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps & { desktopMode?: 'chat' | 'standard' } }
   }
 
   interface SlotFactoryMap {
@@ -677,6 +677,8 @@ export type ComposerFileIntake = (target: ComposerFileIntakeTarget) => () => voi
 
 /** Package-private operations injected into the resident composer bar. */
 export interface ComposerBarInjected {
+  /** Desktop deployments use a mode-specific composer. */
+  desktopModes?: boolean
   /** Document paste routing across mounted composers. */
   registerFileIntake: ComposerFileIntake
   keyboard: ComposerKeyboard | undefined

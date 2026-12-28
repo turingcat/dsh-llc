@@ -99,6 +99,24 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
+it('selects a session effort from the available levels and restores the fast choice', async () => {
+  const directory = createSnapshotStore(state())
+  const select = vi.fn().mockResolvedValue({ ok: true })
+  render(<ModelSelect {...responsiveHooks()} desktopMode="chat" locked={false} available directory={directory} load={vi.fn()}
+    resolveText={resolveText} select={select} t={t} renderSlot={() => null} />)
+  const toggle = screen.getByRole('button', { name: '深度思考' })
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  await act(async () => { fireEvent.click(toggle) })
+  const route = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
+  expect(select).toHaveBeenCalledWith({ ...route, reasoningEffort: 'high' })
+  act(() => { directory.set(state({ current: { ...route, reasoningEffort: 'high' } })) })
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  await act(async () => { fireEvent.click(toggle) })
+  expect(select).toHaveBeenLastCalledWith({ ...route, reasoningEffort: 'low' })
+  act(() => { directory.set(state({ groups: [] })) })
+  expect(screen.queryByRole('button', { name: '深度思考' })).toBeNull()
+})
+
 describe('ModelSelect label slot', () => {
   it('distinguishes identical model names and ids by provider across all placements and restores labels on unload', async () => {
     const runtime = await SlotTestRuntime.create()

@@ -13,6 +13,11 @@ export interface AgentPreset {
 export interface Config {
   /** Deployment default when the caller omits a preset. Without one, such a caller fails. */
   default?: string
+  /** Opt in to desktop modes with a request-wide text attachment budget. */
+  desktopModes?: {
+    /** Combined byte limit for text uploads included in one Chat request. */
+    attachmentBytes: number
+  }
   /** User-selected default; edited through Settings. */
   selectedDefault: Volatile<string | undefined>
 }
