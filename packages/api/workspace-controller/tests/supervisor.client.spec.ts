@@ -86,6 +86,7 @@ async function supervisedModel(
 function supervisedView(id: string): import('../src/types.ts').WorkspaceView {
   return {
     workspaceId: id as import('../src/types.ts').WorkspaceId,
+    defaultEnvironmentId: id as import('@deepseek-ai/dsh-workspace/types').EnvironmentId,
     path: `/work/${id}`,
     title: id,
     sessionIds: [],

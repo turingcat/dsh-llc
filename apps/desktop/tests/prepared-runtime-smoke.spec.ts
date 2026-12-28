@@ -21,6 +21,7 @@ vi.mock('../scripts/verify-runtime-archive.ts', () => ({ verifyRuntimeArchive: v
 const roots: string[] = []
 const hostArch = Object.getOwnPropertyDescriptor(process, 'arch')!
 afterEach(() => {
+  vi.unstubAllGlobals()
   Object.defineProperty(process, 'arch', hostArch)
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   vi.clearAllMocks()
@@ -31,7 +32,7 @@ it('retains payload progress and termination details when the child fails', asyn
   const root = mkdtempSync(join(tmpdir(), 'prepared-runtime-failure-'))
   roots.push(root)
   const fixture = runtimeFixture(root)
-  const target = { platform: 'win32' as const, arch: 'x64' }
+  const target = { platform: 'win32' as const, arch: process.arch }
   writeDesktopRuntime(root, fixture.release, fixture.sharedPackages.map(entry => entry.name), target)
   const descriptor = await verifyDesktopRuntime(root, fixture.release.version, target)
   const failure = Object.assign(new Error('payload timed out'), {
@@ -44,6 +45,16 @@ it('retains payload progress and termination details when the child fails', asyn
   expect(stdout).toHaveBeenCalledWith('payload output\n')
   expect(stderr).toHaveBeenCalledWith('runtime payload: pty\n')
   expect(stderr).toHaveBeenCalledWith('runtime payload: killed=true, signal=SIGTERM\n')
+  expect(smokeDesktopRuntime).not.toHaveBeenCalled()
+})
+
+it('skips running Windows ARM64 binaries on an x64 build host', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'windows-cross-smoke-'))
+  roots.push(root)
+  const descriptor = { ...runtimeFixture(root), platform: 'win32' as const, arch: 'arm64' }
+  vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' }, arch: { value: 'x64' } }))
+  await smokePreparedRuntime(root, join(root, 'electron.exe'), root, descriptor)
+  expect(payload).not.toHaveBeenCalled()
   expect(smokeDesktopRuntime).not.toHaveBeenCalled()
 })
 

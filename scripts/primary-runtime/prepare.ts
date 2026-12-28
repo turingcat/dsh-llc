@@ -179,6 +179,32 @@ export async function downloadRuntimeNpmPackage(artifact: RuntimeNpmArchive, des
   if (installed.name !== artifact.name || installed.version !== artifact.version) throw new Error(`runtime download: package identity mismatch for ${artifact.name}`)
 }
 
+/**
+ * Prepare the locked standalone Node independently of Python and pnpm.
+ * @param target - Target interpreter platform.
+ * @param destination - Directory receiving bin/node and LICENSE.
+ * @param cache - Verified archive cache.
+ * @returns Resolves after extracting the interpreter.
+ */
+export async function downloadNodeRuntime(target: PrimaryRuntimeTarget, destination: string, cache: string): Promise<void> {
+  const artifact = lockTargetEntry(target, lock)
+  if (!artifact.nodeArchive || !artifact.nodeSha256) throw new Error(`primary runtime: no standalone Node for ${target}`)
+  const filename = `node-v${lock.nodeVersion}-${artifact.nodeArchive}`
+  const archive = await downloadPrimaryRuntimeAsset(`https://nodejs.org/dist/v${lock.nodeVersion}/${filename}`, artifact.nodeSha256, cache)
+  const staging = mkdtempSync(join(tmpdir(), 'dsh-node-'))
+  try {
+    if (target.startsWith('win-')) await extractZip(archive, { dir: staging })
+    else await extractTar({ file: archive, cwd: staging })
+    const source = join(staging, filename.replace(/\.(?:zip|tar\.gz)$/u, ''))
+    mkdirSync(join(destination, 'bin'), { recursive: true })
+    cpSync(join(source, ...(target.startsWith('win-') ? ['node.exe'] : ['bin', 'node'])),
+      join(destination, 'bin', target.startsWith('win-') ? 'node.exe' : 'node'))
+    cpSync(join(source, 'LICENSE'), join(destination, 'LICENSE'))
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+}
+
 async function pythonArchive(target: PrimaryRuntimeTarget, cache: string, runtimeLock: typeof lock = lock): Promise<string> {
   const artifact = lockTargetEntry(target, runtimeLock)
   if (artifact.pythonUrl !== undefined) {

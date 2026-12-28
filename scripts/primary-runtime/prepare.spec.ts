@@ -30,9 +30,9 @@ function win7WheelMetadata(): Record<string, Buffer> {
   ]))
 }
 
-it('covers every SDK wheel target plus Windows 7 desktop targets with the shared interpreter lock', () => {
+it('covers every SDK wheel target plus Windows ARM64 and Windows 7 desktop targets with the shared interpreter lock', () => {
   const platforms = JSON.parse(readFileSync(new URL('../../python/sdk-runtime/platforms.json', import.meta.url), 'utf8')) as Record<string, unknown>
-  const expected = [...Object.keys(platforms).map(target => target.replace('macos-', 'mac-')), 'win7-ia32', 'win7-x64'].sort()
+  const expected = [...Object.keys(platforms).map(target => target.replace('macos-', 'mac-')), 'win-arm64', 'win7-ia32', 'win7-x64'].sort()
   expect(Object.keys(lock.targets).sort()).toEqual(expected)
 })
 
