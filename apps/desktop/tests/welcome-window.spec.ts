@@ -171,15 +171,15 @@ describe('desktop welcome window', () => {
     await openWelcomeWindow(locale, { ...operations, signIn })
     const own = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
     const submit = electron.handlers.get(WELCOME_IPC.signIn)!
-    for (const code of [null, 123456, {}, 'x'.repeat(65)]) {
+    for (const code of [null, 123456, {}, 'x'.repeat(65), ' '.repeat(513), '1'.padStart(513)]) {
       expect(await submit(own, 'user', 'pass', code)).toMatchObject({ ok: false })
     }
     expect(await submit(own, '   ', 'pass')).toMatchObject({ ok: false })
     expect(signIn).not.toHaveBeenCalled()
-    await submit(own, ' user ', ' pass ', '  ')
+    await submit(own, ' user ', ' pass ', ' '.repeat(512))
     expect(signIn).toHaveBeenCalledExactlyOnceWith('user', ' pass ')
     const code = '0'.repeat(64)
-    await submit(own, 'user', 'pass', ' ' + code + ' ')
+    await submit(own, 'user', 'pass', code.padStart(511) + ' ')
     expect(signIn).toHaveBeenLastCalledWith('user', 'pass', code)
     signIn.mockRejectedValueOnce(new Error('private response body'))
     await expect(submit(own, 'user', 'pass')).resolves.toEqual({ ok: false, message: locale.messages.welcomeLoginUnavailable })

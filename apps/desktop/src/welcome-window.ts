@@ -94,13 +94,15 @@ export async function openWelcomeWindow(locale: DesktopLocale, operations: Welco
   ipcMain.handle(WELCOME_IPC.signIn, async (event, loginName: unknown, password: unknown, code?: unknown): Promise<WelcomeSignInResult> => {
     assertSender(event)
     if (typeof loginName !== 'string' || typeof password !== 'string'
-      || loginName.trim() === '' || password === ''
       || loginName.length > WELCOME_LOGIN_LIMITS.credential || password.length > WELCOME_LOGIN_LIMITS.credential
-      || (code !== undefined && (typeof code !== 'string' || code.trim().length > WELCOME_LOGIN_LIMITS.code))) {
+      || (code !== undefined && (typeof code !== 'string' || code.length > WELCOME_LOGIN_LIMITS.credential))) {
       return { ok: false, message: '' }
     }
     const name = loginName.trim()
-    const verificationCode = code?.trim()
+    const verificationCode = code?.trim() ?? ''
+    if (name === '' || password === '' || verificationCode.length > WELCOME_LOGIN_LIMITS.code) {
+      return { ok: false, message: '' }
+    }
     try {
       if (verificationCode) return await operations.signIn(name, password, verificationCode)
       return await operations.signIn(name, password)

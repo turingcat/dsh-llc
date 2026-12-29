@@ -92,8 +92,31 @@ it('submits the trimmed login name with the password exactly once per submission
   expect(view.api.signIn).toHaveBeenCalledExactlyOnceWith('user1', 'p@ss')
   expect(view.button('#sign-in').disabled).toBe(true)
   await act(async () => { pending.resolve({ ok: true, provisioned: true }); await pending.promise })
+  expect(view.form.querySelectorAll('input:disabled')).toHaveLength(3)
   fireEvent.submit(view.form)
   expect(view.api.signIn).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['zh-CN', '#login-password'],
+  ['en', '#login-code'],
+])('restores keyboard focus after a blank refusal in %s from %s', async (language, field) => {
+  const view = mount(language)
+  const target = view.input(field)
+  fireEvent.change(view.input('#login-name'), { target: { value: 'user1' } })
+  fireEvent.change(view.input('#login-password'), { target: { value: 'pass' } })
+  target.focus()
+  const pending = Promise.withResolvers<WelcomeSignInResult>()
+  view.api.signIn.mockReturnValueOnce(pending.promise)
+  fireEvent.submit(view.form)
+  expect(view.form.querySelectorAll('input:disabled')).toHaveLength(3)
+  // Chromium drops focus on disabled controls. jsdom needs an explicit blur.
+  target.blur()
+  await act(async () => { pending.resolve({ ok: false, message: '  \t  ' }); await pending.promise })
+  expect(screen.getByRole('alert').textContent).toBe(view.api.messages.welcomeLoginUnavailable)
+  expect(target.disabled).toBe(false)
+  expect(document.activeElement).toBe(target)
+  expect(view.api.signIn).toHaveBeenCalledExactlyOnceWith('user1', 'pass')
 })
 
 it('waits for another explicit submission after a challenge and clears each submitted code', async () => {
@@ -117,6 +140,7 @@ it('waits for another explicit submission after a challenge and clears each subm
   expect(view.api.signIn).toHaveBeenNthCalledWith(2, 'user1', ' pass ', '012345')
   expect(screen.getByRole('alert').textContent).toBe('验证码错误')
   expect(code.value).toBe('')
+  expect(document.activeElement).toBe(code)
   fireEvent.change(code, { target: { value: '123456' } })
   view.api.signIn.mockResolvedValueOnce({ ok: true, provisioned: false })
   await act(async () => { fireEvent.submit(view.form) })
@@ -158,6 +182,7 @@ it('shows the success state once the account stream reports the stored credentia
   receive(stored())
   expect(view.button('#sign-in').textContent).toBe(messages.welcomeLoginSuccess)
   expect(view.button('#sign-in').disabled).toBe(true)
+  expect(view.form.querySelectorAll('input:disabled')).toHaveLength(3)
   view.unmount()
   expect(view.stopAccount).toHaveBeenCalledOnce()
 })

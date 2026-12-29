@@ -229,11 +229,11 @@ Each submission sends the trimmed login name and the original password once to t
 
 The welcome window reads the shared `locale.preference` before it appears. An explicit supported language choice wins; otherwise Desktop picks the first supported OS language and falls back to English. The main UI reads the same preference and OS language order through its isolated preload before mounting. Language changes in Settings update the shell’s current dictionary and menu; automatic selection writes no preference. The welcome window has no language selector.
 
-The provider chooses the authentication method. Welcome displays challenges and refusals beside the form and clears the submitted code. Users can correct the fields and submit again. Desktop enters the workspace when the account stream reports a stored credential.
+The provider chooses the authentication method. Welcome clears the submitted code and displays challenges and refusals beside the form. A blank message shows a localized retry prompt. Once the fields are enabled again, focus returns to the password field, or to the code field if it had focus or a code was submitted. Users can correct the fields and submit again. Desktop enters the workspace when the account stream reports a stored credential.
 
 ### Welcome window appearance
 
-The 600 × 700 welcome window uses a light background, native window controls and a draggable title area. The local React page uses an isolated preload to submit the form. The sign-in button stays disabled while either required field is empty or a request is pending.
+The 600 × 700 welcome window uses a light background, native window controls and a draggable title area. The local React page uses an isolated preload to submit the form. The sign-in button stays disabled while either required field is empty. All fields and the button stay disabled during submission and after success until the window closes.
 
 <a id="package"></a>
 

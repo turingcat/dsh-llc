@@ -4,7 +4,7 @@ import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { ProductEventMap } from '@deepseek-ai/dsh-client-product-analytics/types'
 import type { DesktopLocale } from './locale.ts'
 
-/** Input limits shared by the isolated form and its IPC receiver. */
+/** IPC applies `credential` to every raw field. The `code` limit applies to the input box and the trimmed IPC value. */
 export const WELCOME_LOGIN_LIMITS = { credential: 512, code: 64 } as const
 
 /** Private native welcome channels, installed only while its window exists. */
