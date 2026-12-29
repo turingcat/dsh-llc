@@ -216,6 +216,7 @@ const harness = await vi.hoisted(async () => {
     failWindow(error: Error) { windowFailure = error },
     showItemInFolder: vi.fn(),
     packageChannel: undefined as string | undefined,
+    authNamespace: undefined as string | undefined,
     feedStateOnSwitch: undefined as { configVersion: string; unlocked: boolean; bundledDshVersion?: string } | undefined,
     windows, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics,
     trays, FakeTray, backgroundNotice, shellDialog,
@@ -342,7 +343,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
     if (path === join('desktop-test-app', 'package.json')) {
-      return Promise.resolve(JSON.stringify({ dshAuthNamespace: 'test', dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy, dshDesktopUpdateChannel: harness.packageChannel }))
+      return Promise.resolve(JSON.stringify({ dshAuthNamespace: harness.authNamespace, dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy, dshDesktopUpdateChannel: harness.packageChannel }))
     }
     return encoding === undefined ? original.readFile(path) : original.readFile(path, encoding)
   }) }
@@ -463,6 +464,7 @@ function applicationMenuItems(): MenuItemConstructorOptions[] {
 
 beforeEach(() => {
   harness.packageChannel = undefined
+  harness.authNamespace = 'test'
   harness.feedStateOnSwitch = undefined
   vi.resetModules()
   vi.clearAllMocks()
@@ -1683,6 +1685,20 @@ describe('desktop main startup', () => {
     await Promise.resolve(invoke(DESKTOP_IPC.boot))
     return host
   }
+
+  it('keeps the workspace open on sign-out without a native sign-in provider', async () => {
+    vi.stubEnv('DSH_DESKTOP_AUTH_NAMESPACE', undefined)
+    harness.authNamespace = undefined
+    const host = await readyWorkspace()
+    expect(harness.windows).toHaveLength(1)
+    const links = { usageUrl: '', topUpUrl: '' }
+    host.fetch.mockResolvedValueOnce(Response.json({ loggedIn: false, localePreference: null }))
+    harness.publishAccount({ status: 'credential-stored', links, attempt: null })
+    harness.publishAccount({ status: 'signed-out', links, attempt: null })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.windows).toHaveLength(1)
+    expect(harness.windows[0]!.visible).toBe(true)
+  })
 
   it('remaps an unfocused Wayland window on a second launch when Electron reports it visible', async () => {
     await readyWorkspace()

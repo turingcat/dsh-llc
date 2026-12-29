@@ -744,7 +744,7 @@ async function main(): Promise<void> {
           }
           if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
             void readWelcomeState().then(async (value) => {
-              if (needsWelcome(value) && !quitting) {
+              if (needsWelcome({ loggedIn: value.loggedIn, authConfigured }) && !quitting) {
                 if (enteredWorkspace) {
                   enteredWorkspace = false
                   refreshApplicationMenu()
@@ -1925,9 +1925,9 @@ async function main(): Promise<void> {
           pendingWelcomeNotice = undefined
           return Promise.resolve(notice)
         },
-        signIn: async (loginName, password) => {
+        signIn: async (...args) => {
           if (welcomeBackend === undefined) return { ok: false, message: '' }
-          return welcomeBackend.account.signIn(loginName, password)
+          return welcomeBackend.account.signIn(...args)
         },
       })
       const window = welcomeWindow

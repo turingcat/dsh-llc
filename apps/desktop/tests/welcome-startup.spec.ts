@@ -232,8 +232,16 @@ it('starts the Host for welcome onboarding and opens the workspace on sign-in wi
   state.accountSignIn.mockResolvedValueOnce({ ok: false, message: '密码错误' })
   await expect(state.operations!.signIn('user1', 'wrong')).resolves.toEqual({ ok: false, message: '密码错误' })
   expect(state.accountSignIn).toHaveBeenCalledExactlyOnceWith('user1', 'wrong')
+  const challenge = { ok: false, message: '请填写双重验证码' } as const
+  state.accountSignIn.mockResolvedValueOnce(challenge)
+  await expect(state.operations!.signIn('user1', 'pass')).resolves.toEqual(challenge)
+  expect(state.accountSignIn).toHaveBeenCalledTimes(2)
+  expect(state.showWorkspace).not.toHaveBeenCalled()
+  expect(state.closeWelcome).not.toHaveBeenCalled()
   state.accountSignIn.mockResolvedValueOnce({ ok: true, provisioned: true })
-  await expect(state.operations!.signIn('user1', 'pass')).resolves.toEqual({ ok: true, provisioned: true })
+  await expect(state.operations!.signIn('user1', 'pass', '012345')).resolves.toEqual({ ok: true, provisioned: true })
+  expect(state.accountSignIn).toHaveBeenLastCalledWith('user1', 'pass', '012345')
+  expect(state.showWorkspace).not.toHaveBeenCalled()
   // A stored credential enters the workspace from the account stream.
   const signedIn: AccountView = { status: 'credential-stored', links: { usageUrl: '', topUpUrl: '' }, attempt: null }
   state.accountState.mockResolvedValue(signedIn)

@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto'
 import WebSocket from 'ws'
 import { parseRemoteStreamServerMessage, REMOTE_STREAM_MUX_PATH } from '@deepseek-ai/dsh-api-gateway/stream-protocol'
 import type { AccountClientMetadata, AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
-import type { WelcomeSignInResult } from './welcome-api.ts'
+import type { WelcomeOperations, WelcomeSignInResult } from './welcome-api.ts'
 
 /** Authenticated unary caller shared with native onboarding. */
 export type AccountInvoke = (request: { namespace: string; method: string; args: Record<string, unknown> }) => Promise<unknown>
@@ -75,13 +75,8 @@ function validateBrowserDestination(value: string): void {
 export interface DesktopAccountBackend {
   /** @returns current account snapshot. */
   state(): Promise<AccountView>
-  /**
-   * Submit one OA password login through the account provider.
-   * @param loginName - account login name.
-   * @param password - account password.
-   * @returns success, or the server's refusal message.
-   */
-  signIn(loginName: string, password: string): Promise<WelcomeSignInResult>
+  /** Submit the welcome form to the configured RPC namespace. */
+  signIn: WelcomeOperations['signIn']
   /** @param client - this window's identity. @returns state after local sign-out. */
   signOut(client: AccountClientMetadata): Promise<AccountView>
   /**
@@ -115,11 +110,13 @@ export function desktopAccountBackend(
     accountView(await invoke({ namespace: 'account', method, args }))
   return {
     state: () => call('getState'),
-    async signIn(loginName, password) {
+    async signIn(loginName, password, code) {
       if (authNamespace === undefined || authNamespace === '') {
         throw new Error('desktop account: sign-in namespace is not configured')
       }
-      return signInResult(await invoke({ namespace: authNamespace, method: 'signIn', args: { loginName, password } }))
+      const verificationCode = code?.trim()
+      const args = { loginName, password, ...(verificationCode ? { code: verificationCode } : {}) }
+      return signInResult(await invoke({ namespace: authNamespace, method: 'signIn', args }))
     },
     signOut: client => call('signOut', { client }),
     watch(listener, failed, expired, onAnalyticsEnabledChanged) {

@@ -17,8 +17,7 @@ const api: WelcomeApi = {
   },
   analyticsEnabled: () => ipcRenderer.invoke(WELCOME_IPC.analyticsEnabled) as Promise<boolean>,
   takeNotice: () => ipcRenderer.invoke(WELCOME_IPC.takeNotice) as Promise<WelcomeNotice | undefined>,
-  signIn: (loginName: string, password: string) =>
-    ipcRenderer.invoke(WELCOME_IPC.signIn, loginName, password) as Promise<WelcomeSignInResult>,
+  signIn: (...args) => ipcRenderer.invoke(WELCOME_IPC.signIn, ...args) as Promise<WelcomeSignInResult>,
   onAccountState: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, state: AccountView): void =>{  listener(state) }
     ipcRenderer.on(WELCOME_IPC.state, receive)

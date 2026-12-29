@@ -1,7 +1,8 @@
 HeyBuddy
 HeyBuddy
 Sign in to HeyBuddy
-Use your company OA account
+Sign in with your username and password
 Login name [text]
 Password [password]
+Two-factor code (if enabled) [text]
 Sign in [disabled]
