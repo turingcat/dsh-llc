@@ -3,7 +3,7 @@ import { useCallback } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Toast } from '@deepseek-ai/dsh-client-ui-primitives/src/client/Toast.tsx'
-import type { WelcomeApi } from '../welcome-api.ts'
+import type { WelcomeApi, WelcomeNotice } from '../welcome-api.ts'
 
 /** Login and password bounds validated before the submission leaves the renderer. */
 const CREDENTIAL_MAX_LENGTH = 512
@@ -17,8 +17,8 @@ export function Welcome({ api }: { api: WelcomeApi }) {
   const { messages: m } = api
   const [loginName, setLoginName] = useState('')
   const [password, setPassword] = useState('')
-  const [expiryNotice, setExpiryNotice] = useState(false)
-  const dismissExpiry = useCallback(() => { setExpiryNotice(false) }, [])
+  const [notice, setNotice] = useState<WelcomeNotice>()
+  const dismissExpiry = useCallback(() => { setNotice(undefined) }, [])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [succeeded, setSucceeded] = useState(false)
@@ -32,7 +32,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
     document.title = m.welcomeTitle
     const takeNotice = (): void => {
       void api.takeNotice().then((notice) => {
-        if (mounted.current && notice === 'session-expired') setExpiryNotice(true)
+        if (mounted.current && notice !== undefined) setNotice(notice)
       }).catch((_closedChannel: unknown) => {
         // A closed Welcome IPC channel must not interrupt the sign-in page.
       })
@@ -77,7 +77,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
   }
 
   return <>
-    {expiryNotice && <Toast text={m.welcomeSessionExpired} onDone={dismissExpiry} />}
+    {notice && <Toast text={notice === 'session-expired' ? m.welcomeSessionExpired : m.welcomeCredentialsReset} onDone={dismissExpiry} />}
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby="login-title">
       <img className="brand" src="assets/logo.png" alt={m.welcomeBrand} width="44" height="44" />

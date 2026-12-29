@@ -48,8 +48,11 @@ export const DESKTOP_IPC = {
   nativeThemeSet: 'dsh-desktop:native-theme-set',
   windowFullscreen: 'dsh-desktop:window-fullscreen',
   windowsAppearance: 'dsh-desktop:windows-appearance',
+  linuxMaximized: 'dsh-desktop:linux-maximized',
+  linuxCaption: 'dsh-desktop:linux-caption',
   windowsMenu: 'dsh-desktop:windows-menu',
   notifyAttention: 'dsh-desktop:notify-attention',
+  terminalSelectAll: 'dsh-desktop:terminal-select-all',
   sharedTexture: 'dsh-desktop:shared-texture',
   sharedTextureImported: 'dsh-desktop:shared-texture-imported',
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
@@ -76,7 +79,7 @@ export interface DesktopUpdateReleaseNotesFeed {
 }
 
 /** Desktop release update state rendered by desktop-owned UI. */
-export type DesktopUpdatePreparationFailureKind = 'stop-failed' | 'tasks-changed' | 'tasks-unavailable' | 'fullscreen-timeout'
+export type DesktopUpdatePreparationFailureKind = 'stop-failed' | 'tasks-unavailable' | 'fullscreen-timeout'
 
 export interface DesktopUpdateState {
   readonly phase: 'idle' | 'checking' | 'available' | 'downloading' | 'verifying' | 'installing' | 'ready' | 'error'
@@ -107,7 +110,6 @@ export type DesktopUpdateFailureKind =
   | 'install'
   | 'install-network'
   | 'stop-failed'
-  | 'tasks-changed'
   | 'tasks-unavailable'
   | 'fullscreen-timeout'
 

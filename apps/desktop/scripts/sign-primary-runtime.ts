@@ -19,14 +19,15 @@ import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
  * Sign the bundled interpreters before their smoke checks.
  * @param root Materialized primary runtime.
  * @param options Supervised signer, certificate identity, audit sink and runtime check.
- * @returns Resolves after verified signatures and a successful smoke.
+ * @returns Resolves after verified signatures and the checks available on the build host.
  */
 export async function signWindowsPrimaryRuntime(
   root: string, options: WindowsCodeSigningOptions & { smoke: (root: string) => void },
 ): Promise<void> {
   await signWindowsCode(root, options)
   options.smoke(root)
-  options.record({ type: 'primary-runtime-smoke-success' })
+  const deferred = process.platform === 'win32' && desktopTargetPlatform(resolveDesktopBuildTarget()).arch !== process.arch
+  options.record({ type: deferred ? 'primary-runtime-smoke-deferred' : 'primary-runtime-smoke-success' })
 }
 
 /**
