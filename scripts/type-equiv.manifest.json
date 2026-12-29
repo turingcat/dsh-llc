@@ -582,6 +582,11 @@
     },
     {
       "doc": "docs/subsystems/session.md",
+      "symbol": "SessionDataFork",
+      "source": "packages/core/session-data/src/data.ts"
+    },
+    {
+      "doc": "docs/subsystems/session.md",
       "symbol": "SessionForkOptions",
       "source": "packages/core/session-data/src/data.ts"
     },

@@ -425,7 +425,11 @@ export interface SessionEventMap {
    * writers — a concurrently live session holds its own boundary elsewhere,
    * so tolerating concurrent writers needs a signal beyond the log.
    */
-  'session/end-seed': { inherited?: true }
+  'session/end-seed': {
+    inherited?: true
+    /** Plugin-owned strings recorded at this fork's cut, outside model history. */
+    forkMetadata?: Record<string, string>
+  }
 }
 
 /** The appendable event-type keys of {@link SessionEventMap}, plugin-merged extensions included. */

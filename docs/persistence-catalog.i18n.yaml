@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: e0ea4fce4bd200d3
-  zh: 0e9fe13c3c8106ae
+  en: d27a6c02fe2145f6
+  zh: f579e2040014606d
 /session-persistence-event-catalog/event-envelope:
   en: dca22aee6198fb9f
   zh: af68e3e4c44ee5c7
@@ -1005,8 +1005,11 @@
   en: a773058b4f0685f6
   zh: a773058b4f0685f6
 /session-persistence-event-catalog/resolved-persistence-types/webhook:
-  en: e7b2736a2adb5db0
-  zh: e7b2736a2adb5db0
+  en: 78c103c917bf9365
+  zh: 78c103c917bf9365
+/session-persistence-event-catalog/resolved-persistence-types/wechat:
+  en: b6763bdaf223784b
+  zh: b6763bdaf223784b
 /session-persistence-event-catalog/resolved-persistence-types/working-directory:
   en: 6aabd13040c9e590
   zh: 6aabd13040c9e590
@@ -1095,11 +1098,11 @@
   en: 46f9ec0329b9a4df
   zh: 770a50af2485f16e
 /session-persistence-event-catalog/resolved-persistence-types/deepseeksearchllmrequest:
-  en: a381cd7f13deefd8
-  zh: d1fe653c278731d4
+  en: b148fad69ca11df8
+  zh: ed3175545067b7a2
 /session-persistence-event-catalog/resolved-persistence-types/developermessage:
-  en: cfead534d15549a1
-  zh: e2bd50da7f615150
+  en: 2a7aad11e3c8101e
+  zh: 016499db3097dd48
 /session-persistence-event-catalog/resolved-persistence-types/epochheader:
   en: 41d2acfc0508897c
   zh: 39a8d8f754630914
@@ -1209,11 +1212,11 @@
   en: ee3fee3fa68f8f0d
   zh: fe3f101f3b49e828
 /session-persistence-event-catalog/resolved-persistence-types/llmretrystartedeventdata:
-  en: 3280a70d5f2533f9
-  zh: 6efe2e5746a07fd0
+  en: d6179dee73415f3f
+  zh: 1be1cfee21da577e
 /session-persistence-event-catalog/resolved-persistence-types/message:
-  en: a4d98c950a8dbe90
-  zh: 3f120e616ba80e5a
+  en: 43d7b484d4500124
+  zh: a1c5e5c809df12e4
 /session-persistence-event-catalog/resolved-persistence-types/messagefeedbackdelete:
   en: efd942f68850cf00
   zh: c66d670f1554ee76
@@ -1224,14 +1227,14 @@
   en: b08bd7ffa10f6741
   zh: beb513656844a01d
 /session-persistence-event-catalog/resolved-persistence-types/messagefeedbackrating:
-  en: fc072005f26d7d3d
-  zh: 7a3d386ecbfd47ca
+  en: 98ad4fe03f98fc2e
+  zh: 5cf57c37600b3f80
 /session-persistence-event-catalog/resolved-persistence-types/messagesource:
-  en: ec2b9ba6fab80edd
-  zh: facd51a6672a0cab
+  en: 7560f5cd84b4a9a4
+  zh: 288bc5ac709b4811
 /session-persistence-event-catalog/resolved-persistence-types/message~2:
-  en: 6b6097712a981375
-  zh: 09160b0cea7a82b7
+  en: d201f570e1e23851
+  zh: 064fa79506fab0f9
 /session-persistence-event-catalog/resolved-persistence-types/modelmessagesource:
   en: 44d4e84079208db1
   zh: 76ffdeb94b73d3dd
@@ -1293,11 +1296,11 @@
   en: e921ee6640db2143
   zh: f78a0009147f8674
 /session-persistence-event-catalog/resolved-persistence-types/sessiontitleeventdata:
-  en: 28839fcdcab4d797
-  zh: 73b4ec3adbc9381e
+  en: 69e810ca4277b9ca
+  zh: a5dd0cf7116978f8
 /session-persistence-event-catalog/resolved-persistence-types/sessiontitlellmrequesteventdata:
-  en: b7748eb64e5ccb52
-  zh: 6426daffacaa224b
+  en: 041a56eb226190bf
+  zh: a13f6e4f3b188306
 /session-persistence-event-catalog/resolved-persistence-types/sessiontitlemodelidentity:
   en: 65164834590e662a
   zh: 724aca13fdc8a3c8
@@ -1401,14 +1404,17 @@
   en: 520d976c71cd7b71
   zh: e5dc5f607578fbaf
 /session-persistence-event-catalog/resolved-persistence-types/turnendreason:
-  en: b77acab233ac9a9e
-  zh: 044c1dabe495beb5
+  en: 675ece715a8b6b8e
+  zh: 2ec740291db78db8
 /session-persistence-event-catalog/resolved-persistence-types/usermessage:
-  en: a331c335d6da1e4f
-  zh: 4e5c3c95efc660bf
+  en: 59df4744e51daf1b
+  zh: bf06e8e14564a736
 /session-persistence-event-catalog/resolved-persistence-types/usermessage~2:
-  en: 4249970d0efd94d6
-  zh: 1709b4d810a74a5e
+  en: 7120cf01552e5e1c
+  zh: e0861314606fa9e1
+/session-persistence-event-catalog/resolved-persistence-types/wechatmessagesource:
+  en: 3ba78377a8347b2d
+  zh: 87ee1c3476517b4d
 /session-persistence-event-catalog/resolved-persistence-types/boolean:
   en: 40616917f0b8f9cc
   zh: 40616917f0b8f9cc
@@ -1623,17 +1629,20 @@
   en: 8ac95482fab3f21f
   zh: 73707cd282c6319f
 /session-persistence-event-catalog/resolved-persistence-types/failure-kind-error:
-  en: 4693aada80f8d564
-  zh: 012d5b79e4ff65c2
+  en: af817ce921f2795b
+  zh: db053ae9f72a58c7
+/session-persistence-event-catalog/resolved-persistence-types/forkmetadata-inherited:
+  en: 2e7740532b6d6275
+  zh: f3eef46e3b47c00c
 /session-persistence-event-catalog/resolved-persistence-types/headchars-tailchars-thresholdchars:
   en: fd3b09ce528985c6
   zh: 5274bcc41d2de123
 /session-persistence-event-catalog/resolved-persistence-types/header-reason-startsseries:
-  en: 86473f4be0dbf068
-  zh: 9b0d031ea2f1fbdc
+  en: f9d67ddcd586d8c5
+  zh: 47ac70824a3bfb04
 /session-persistence-event-catalog/resolved-persistence-types/headerseq-message-step-turn:
-  en: 87fbe5d3f03a883b
-  zh: c71500046258b553
+  en: a2823532e8b5f558
+  zh: 8dddaf0a3f4bef0d
 /session-persistence-event-catalog/resolved-persistence-types/height-width:
   en: 07c9ffbe14e5be9d
   zh: 61e7587bb06fc975
@@ -1650,14 +1659,11 @@
   en: 71fbaa763cbae723
   zh: 4ec1ad349994b1cc
 /session-persistence-event-catalog/resolved-persistence-types/ignorable-seq-time-type:
-  en: 41f73c58a77dfa28
-  zh: af77f4aee3cb4a40
-/session-persistence-event-catalog/resolved-persistence-types/inherited:
-  en: 22b413a570e0124b
-  zh: 581c7b7a76f38259
+  en: 1bd56c7f2a01331a
+  zh: 310265a878281bcc
 /session-persistence-event-catalog/resolved-persistence-types/inserted-outcome-removedcount-start:
-  en: d5c6068f551237bb
-  zh: d98863ac6a0a681d
+  en: 55d9ff77095dfb47
+  zh: 9b52d0b763e40f94
 /session-persistence-event-catalog/resolved-persistence-types/interrupted-message-step-stream:
   en: de79b0e195161d28
   zh: 57aa03a4bbc2756a
@@ -2178,11 +2184,11 @@
   en: 262674d04f7fbb5a
   zh: c0d21358b41dab00
 /session-persistence-event-catalog/resolved-persistence-types/type-agent-preset-selected:
-  en: 9d23290b3ecea99f
-  zh: f3490c3cb08cbe4e
+  en: 453871c3bd709c73
+  zh: b6f26dc7cedede12
 /session-persistence-event-catalog/resolved-persistence-types/type-agent-inbox-spliced:
-  en: c31867bf92cc03c4
-  zh: fe7615bb22f579b7
+  en: e7156841f943997c
+  zh: d86e5ab3897dd7eb
 /session-persistence-event-catalog/resolved-persistence-types/type-approval-asked:
   en: 9c77f18b0dad22f0
   zh: 8894cf2878fe90db
@@ -2226,11 +2232,11 @@
   en: db2422f4a801ff00
   zh: dacd6a167bd18f7f
 /session-persistence-event-catalog/resolved-persistence-types/type-deliverables-presented:
-  en: a08631327c3a0463
-  zh: 6d2c93c6b2b85ab9
+  en: cbd6f4decea7e01a
+  zh: 9a281841d267e3eb
 /session-persistence-event-catalog/resolved-persistence-types/type-developer-message:
-  en: 09135bbb140b8203
-  zh: db1f3d3dcae50cd6
+  en: 7f8cbf1efcbc41dd
+  zh: becfac45004c1b11
 /session-persistence-event-catalog/resolved-persistence-types/type-disabled:
   en: 9fd7c590710df7b7
   zh: 0e119ba75495579b
@@ -2301,17 +2307,17 @@
   en: 40e813f93a0215de
   zh: d46d0f7e04e7323b
 /session-persistence-event-catalog/resolved-persistence-types/type-session-log-deepseek-delivery-accepted:
-  en: d4dbca005a27b78b
-  zh: b5792c3f38a6ba75
+  en: 472bd081707a4428
+  zh: 86c7fe78336f9f77
 /session-persistence-event-catalog/resolved-persistence-types/type-session-end-seed:
-  en: acf7e21e4d21ebff
-  zh: fb83a853634d204a
+  en: 139548845d71441f
+  zh: 00fa0a91333d22fc
 /session-persistence-event-catalog/resolved-persistence-types/type-session-title:
-  en: 11574ce9dd6d83ab
-  zh: 96a5f6ef488910d8
+  en: 2595cc9b3f374fec
+  zh: 1e68d7340e197a6f
 /session-persistence-event-catalog/resolved-persistence-types/type-session-title-llm-request:
-  en: bd547226649754d5
-  zh: 40ef596620079942
+  en: d8617aee74abd4bd
+  zh: 5f8379d72e7dbb28
 /session-persistence-event-catalog/resolved-persistence-types/type-step-end:
   en: 7fc233c4a569dae2
   zh: bc2b3fed4a397c00
@@ -2391,11 +2397,11 @@
   en: 1b045de96172be4b
   zh: 8a15c6f35b576b37
 /session-persistence-event-catalog/resolved-persistence-types/type-usage:
-  en: c4eafab60f1ff9e5
-  zh: 04006a2734e16fe6
+  en: 9c999b842ab56554
+  zh: a96c575a23e796c8
 /session-persistence-event-catalog/resolved-persistence-types/type-user-message:
-  en: 88f26bd168f2599f
-  zh: a6c8dac68b34d222
+  en: 14de59294a7edc6b
+  zh: f9397180629106ff
 /session-persistence-event-catalog/resolved-persistence-types/type-web-deepseek-search-llm-request:
   en: 99c8837344178a47
   zh: bf746f5678346596
@@ -2412,5 +2418,8 @@
   en: 411ecd58c4405c8a
   zh: e53709d457a1f118
 /session-persistence-event-catalog/resolved-persistence-types/section:
-  en: b73ac96bf7914e40
-  zh: bf5e6f38e031c8cc
+  en: e53ade3ebfa78654
+  zh: 308aa4be79ddfc81
+/session-persistence-event-catalog/resolved-persistence-types/section~2:
+  en: 8fd5436dd15c4452
+  zh: a158b25226dba94e

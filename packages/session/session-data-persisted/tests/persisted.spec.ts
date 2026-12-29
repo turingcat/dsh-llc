@@ -197,6 +197,10 @@ describe('create', () => {
   it('rejects an invalid seed or fork log before creating storage', async () => {
     const create = vi.fn()
     const { data } = await service({ create })
+    const malformed = { type: 'session/end-seed', seq: 0, time: 0, data: { inherited: true, forkMetadata: { fixture: 1 } } }
+    await expect(data.create(id('bad-metadata'), { isSeeded: true }, {
+      seed: [malformed as never], inheritedEventCount: SessionLogOffset(0),
+    })).rejects.toThrow('forkMetadata')
     await expect(data.create(buildSessionHeader(id('gap')), { seed: [{ ...turn(0)[0]!, seq: SessionSeq(4) }] })).rejects.toThrow('seed must be contiguous')
     const surfaceless = [{ type: 'fixture/unknown', seq: SessionSeq(0), time: 0, data: {}, surfaceOp: 'append' }] as never
     await expect(data.create(buildSessionHeader(id('fork-invalid'), { isSeeded: true }), {
@@ -652,6 +656,65 @@ describe('fork', () => {
 })
 
 describe('with the JSONL backend', () => {
+  it('commits fork metadata with the child even when another fork cuts before the first marker', async () => {
+    const { ctx, data } = await service()
+    await ctx.plugin(JsonlPersistence, { root: await jsonlRoot(), compression: 'none' })
+    const parent = await data.create(id('parent'), {}, { seed: turn(0) })
+    await parent.flush()
+    await parent.close()
+    ctx.on('session-data/fork', async ({ source, setMetadata }) => {
+      const events = await source.readEvents()
+      const marker = events.find(event => event.type === 'session/end-seed')
+      const owner = marker?.data.forkMetadata?.['fixture.owner']
+      if (owner || events[1]?.type === 'turn/end') setMetadata('fixture.owner', owner ?? 'fixture-a')
+    })
+    const dispose = ctx.on('session-data/fork', ({ childId, setMetadata }) => { setMetadata('fixture.child', childId) })
+    const source = await data.open(parent.header.id, { mode: 'read' })
+    const first = await source.fork(id('first'), { at: SessionSeq(0) })
+    await first.close()
+    dispose()
+    const reopened = await data.open(first.header.id, { mode: 'read' })
+    expect((await reopened.readEvents())[1]?.data).toEqual({
+      inherited: true, forkMetadata: { 'fixture.owner': 'fixture-a', 'fixture.child': 'first' },
+    })
+    const second = await reopened.fork(id('second'), { at: SessionSeq(0) })
+    await second.close()
+    const stored = await data.open(second.header.id, { mode: 'read' })
+    expect((await stored.readEvents())[1]?.data).toEqual({ inherited: true, forkMetadata: { 'fixture.owner': 'fixture-a' } })
+    expect(await source.readEvents()).toEqual(turn(0))
+  })
+
+  it('refuses conflicting contributions before storing a child and allows retry', async () => {
+    const { ctx, data } = await service()
+    await ctx.plugin(JsonlPersistence, { root: await jsonlRoot(), compression: 'none' })
+    const source = await data.create(id('parent'), {}, { seed: turn(0) })
+    await source.flush()
+    ctx.on('session-data/fork', ({ setMetadata }) => { setMetadata('fixture', 'one') })
+    const remove = ctx.on('session-data/fork', ({ setMetadata }) => { setMetadata('fixture', 'two') })
+    const childId = id('retry')
+    await expect(source.fork(childId, { at: SessionSeq(1) })).rejects.toMatchObject({
+      errors: [expect.objectContaining({ code: 'SESSION_FORK_METADATA_CONFLICT' })],
+    })
+    await expect(data.open(childId, { mode: 'read' })).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+    remove()
+    const child = await source.fork(childId, { at: SessionSeq(1) })
+    await child.close()
+    await source.close()
+  })
+
+  it('stops waiting when a fork listener outlives caller cancellation', async () => {
+    const { ctx, data } = await service()
+    const parent = await data.create(id('source'), {}, { seed: turn(0) })
+    const controller = new AbortController()
+    const pending = Promise.withResolvers<undefined>()
+    ctx.on('session-data/fork', () => pending.promise)
+    const fork = parent.fork(id('cancelled'), { at: SessionSeq(0), signal: controller.signal })
+    controller.abort('cancelled')
+    await expect(fork).rejects.toBe('cancelled')
+    pending.resolve(undefined)
+    await parent.close()
+  })
+
   it('releases the write handle on close so the Session reopens for writing, while views stay readable', async () => {
     const { ctx, data } = await service()
     await ctx.plugin(JsonlPersistence, { root: await jsonlRoot(), compression: 'none' })
@@ -705,9 +768,8 @@ describe('with the JSONL backend', () => {
     const fresh = await ctx.sessionData.create(buildSessionHeader(id('service-reload-fresh')), { seed: turn(0) })
     expect(fresh.getState('eventCount')).toEqual({ value: 2, meta: { seq: 1, stateVersion: undefined, registered: true, error: false } })
     await fresh.close()
-    // The fork enters through the bound service's `create`, which has expired with its plugin; the replacement is never asked.
-    const firstCreate = vi.spyOn(first, 'create')
-    const reloadedCreate = vi.spyOn(ctx.sessionData, 'create')
+    const firstCreate = vi.spyOn(first, 'createFork')
+    const reloadedCreate = vi.spyOn(ctx.sessionData, 'createFork')
     const persistenceCreate = vi.spyOn(ctx.sessionPersistence, 'create')
     await expect(created.readonlyView().fork(id('service-reload-child'), { at: SessionSeq(1) })).rejects.toMatchObject({
       code: SESSION_DATA_SERVICE_UNAVAILABLE,

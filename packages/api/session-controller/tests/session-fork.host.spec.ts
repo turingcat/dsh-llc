@@ -390,6 +390,25 @@ describe('sessions.fork', () => {
     },
   )
 
+  it('records plugin metadata at an exact user-message cut before the next event', async () => {
+    const ctx = await composed()
+    onTestFinished(() => ctx.fiber.dispose())
+    const parent = await liveAgent(ctx, 'exact-cut', 1)
+    ctx.on('session-data/fork', async ({ source, at, setMetadata }) => {
+      const events = await source.readEvents()
+      expect(events[at]?.type).toBe('user/message')
+      if (events[at + 1]?.type === 'turn/end') setMetadata('fixture.policy', 'closed')
+    })
+    const result = await (await remote(ctx)).fork(request({ sessionId: parent.id, atSeq: 1 }))
+    if (!result.ok) throw result.error
+    const child = ctx.sessions.get(result.value.sessionId)
+    expect(child?.inheritedEventCount).toBe(2)
+    expect((await child?.readonlyView().readEvents())?.[2]).toMatchObject({
+      type: 'session/end-seed', data: { inherited: true, forkMetadata: { 'fixture.policy': 'closed' } },
+    })
+    expect(child?.deriveMessages()).toEqual(parent.deriveMessages())
+  })
+
   it('cuts exactly at a completed turn and retains cwd without source lineage', async () => {
     const ctx = await composed()
     const source = await liveAgent(ctx, 'session-source', 2)

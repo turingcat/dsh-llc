@@ -16,6 +16,29 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     sessionData: SessionDataService
   }
+  interface Events {
+    /**
+     * Contribute log-only metadata before the child is stored. A listener failure rejects the fork.
+     * @mode parallel
+     * @param fork - full source data, inclusive cut, child identity and metadata writer.
+     */
+    'session-data/fork'(fork: SessionDataFork): void | Promise<void>
+  }
+}
+
+/** A validated fork before storage commits the child and its inherited marker. */
+export interface SessionDataFork {
+  /** Full parent view, including events after the inclusive cut. */
+  readonly source: ReadonlySessionData
+  readonly childId: SessionId
+  readonly at: SessionSeq
+  readonly signal?: AbortSignal
+  /**
+   * Record one string on the child's inherited marker before the listener settles.
+   * @param key - unique plugin-qualified key. A duplicate rejects the fork.
+   * @param value - durable value visible to Session log readers.
+   */
+  setMetadata(this: void, key: string, value: string): void
 }
 
 /**
@@ -525,6 +548,40 @@ export abstract class SessionDataService extends Service {
     _options?: { readonly acceptLowerFormatVersion?: boolean },
   ): SessionStateSnapshot | undefined {
     return undefined
+  }
+
+  /**
+   * Prepare and store a fork through the provider bound to the source data.
+   * @param source - parent's read-only view, including events beyond the cut.
+   * @param childId - new Session identity.
+   * @param options - inclusive cut, child header fields and cancellation.
+   * @returns writable child data with the contributed metadata in its seed.
+   * @throws before creating storage if the cut is invalid or a listener fails.
+   */
+  async createFork(source: ReadonlySessionData, childId: SessionId, options: SessionForkOptions): Promise<SessionData> {
+    this.assertLive(childId)
+    const { at, signal } = options
+    signal?.throwIfAborted()
+    const { header, options: creation } = buildForkCreation(source, childId, options)
+    const marker = creation.seed?.[at + 1]
+    if (marker?.type !== 'session/end-seed') {
+      throw new HarnessError('Fork seed lacks its inherited marker', SESSION_DATA_CORRUPT)
+    }
+    const metadata = new Map<string, string>()
+    const prepared = this.ctx.parallel('session-data/fork', {
+      source, childId, at,
+      ...signal === undefined ? {} : { signal },
+      setMetadata(key, value) {
+        if (metadata.has(key)) {
+          throw new HarnessError(`Duplicate fork metadata key: ${key}`, 'SESSION_FORK_METADATA_CONFLICT')
+        }
+        metadata.set(key, value)
+      },
+    })
+    return this.waitForWriter(childId, prepared.then(() => {
+      if (metadata.size > 0) marker.data.forkMetadata = Object.fromEntries(metadata)
+      return this.create(header, creation)
+    }), signal)
   }
 
   /**

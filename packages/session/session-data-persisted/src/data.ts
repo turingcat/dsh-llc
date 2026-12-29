@@ -6,7 +6,7 @@
 
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { CheckSessionLogResult, SessionId } from '@deepseek-ai/dsh-session'
-import { buildForkCreation, ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
 import type { SessionData, SessionDataService, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
 
@@ -78,12 +78,11 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
   }
 
   /**
-   * Create the fork child through the bound `sessionData` service's `create`; the child binds that same service.
+   * Create the fork child through the bound `sessionData` service's `createFork`; the child binds that same service.
    * @throws `HarnessError` with code `SESSION_DATA_SERVICE_UNAVAILABLE` when the bound service has expired; nothing is stored then.
    */
   override async fork(childId: SessionId, options: SessionForkOptions): Promise<SessionData> {
-    const { header, options: creation } = buildForkCreation(this, childId, options)
-    return await this.service.create(header, creation)
+    return this.service.createFork(this.readonlyView(), childId, options)
   }
 
   /** Run `operation` after every earlier flush or close settles; a failure does not block later ones. */

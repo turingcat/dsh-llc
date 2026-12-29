@@ -18,8 +18,9 @@ export {
 } from './data.ts'
 export { SESSION_STATE_LOG_GAP, SESSION_STATE_VERSION_CONFLICT } from './state.ts'
 export type {
-  BuildForkCreationResult, ReadonlySessionData, SessionData, SessionDataCreateOptions, SessionDataReadOptions, SessionDataWriteOptions,
-  SessionForkMeta, SessionForkOptions, SessionStateDefinition, SessionStateEntry, SessionStateHandle, SessionStateKeySelection,
-  SessionStateMeta, SessionStateRegistration, SessionStateRegistrationResult, SessionStateSnapshot, SessionStoredStateRows,
+  BuildForkCreationResult, ReadonlySessionData, SessionData, SessionDataCreateOptions, SessionDataFork, SessionDataReadOptions,
+  SessionDataWriteOptions, SessionForkMeta, SessionForkOptions, SessionStateDefinition, SessionStateEntry, SessionStateHandle,
+  SessionStateKeySelection, SessionStateMeta, SessionStateRegistration, SessionStateRegistrationResult, SessionStateSnapshot,
+  SessionStoredStateRows,
 } from './data.ts'
 export { appendInheritedSeedMarker, ArraySessionData, ReadonlyArraySessionData } from './data-array.ts'

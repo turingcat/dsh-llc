@@ -4611,6 +4611,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the decoded states with `asOfSeq` at the lowest served row, or `undefined` when no key decodes.',
       },
       {
+        signature: 'async createFork(source: ReadonlySessionData, childId: SessionId, options: SessionForkOptions): Promise<SessionData>',
+        description: 'Prepare and store a fork through the provider bound to the source data.',
+        parameters: [{ name: 'source', description: 'parent\'s read-only view, including events beyond the cut.' }, { name: 'childId', description: 'new Session identity.' }, { name: 'options', description: 'inclusive cut, child header fields and cancellation.' }],
+        returns: 'writable child data with the contributed metadata in its seed.',
+        throws: ['before creating storage if the cut is invalid or a listener fails.'],
+      },
+      {
         signature: 'create(header: SessionHeader, options?: SessionDataCreateOptions): Promise<SessionData>',
         description: 'Validate a new Session\'s header and seed and create its storage. Cancellation rejects with the signal\'s reason without waiting for storage. The service closes any late writer. Its ID may remain occupied until then.',
         parameters: [{ name: 'header', description: 'complete new header supplied by the caller.' }, { name: 'options', description: 'seed, inherited cut, fork parent, and cancellation.' }],
@@ -7549,6 +7556,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Restore a reminder\'s Session through its embedding\'s owning controller.',
     description: 'Restore a reminder\'s Session through its embedding\'s owning controller. Call next() to use the Web Session controller.',
     parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }],
+  },
+  {
+    name: 'session-data/fork',
+    mode: 'parallel',
+    signature: '\'session-data/fork\'(fork: SessionDataFork): void | Promise<void>',
+    summary: 'Contribute log-only metadata before the child is stored.',
+    description: 'Contribute log-only metadata before the child is stored. A listener failure rejects the fork.',
+    parameters: [{ name: 'fork', description: 'full source data, inclusive cut, child identity and metadata writer.' }],
   },
   {
     name: 'session-persistence/flush',
@@ -12597,6 +12612,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionDataCreateOptions',
     declaration: 'export interface SessionDataCreateOptions {\n    readonly seed?: readonly SessionEvent[];\n    readonly inheritedEventCount?: SessionLogOffset;\n    readonly parentSource?: {\n        readonly sessionId: SessionId;\n        readonly endSeq: SessionLogOffset;\n    };\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'SessionDataFork',
+    declaration: 'export interface SessionDataFork {\n    readonly source: ReadonlySessionData;\n    readonly childId: SessionId;\n    readonly at: SessionSeq;\n    readonly signal?: AbortSignal;\n    setMetadata(this: void, key: string, value: string): void;\n}',
   },
   {
     name: 'SessionDataReadOptions',
