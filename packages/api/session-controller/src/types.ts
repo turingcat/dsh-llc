@@ -14,6 +14,13 @@ import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 
+/** Preferred capabilities for a direct answer. */
+export const chatEfforts = ['off', 'none', 'minimal', 'low', 'medium', 'high'] as const
+/** Prefer deep reasoning without forcing the provider's most expensive level. */
+export const deepEfforts = ['high', 'xhigh', 'max', 'medium', 'low', 'minimal'] as const
+/** Balanced Work defaults for providers with different level vocabularies. */
+export const workEfforts = ['medium', 'high', 'low', 'minimal'] as const
+
 export type { SessionListMetadata } from '@deepseek-ai/dsh-session-query/types'
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

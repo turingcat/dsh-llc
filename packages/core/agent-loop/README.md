@@ -49,6 +49,8 @@ Every inbox mutation commits one normalized `agent/inbox/spliced` event. The pro
 
 ### What a step does
 
+When a caller supplies AgentOptions.requestDefaults, the loop chooses the first supported effort from that step’s list during adapter preparation. An explicit effort wins. The request header records the resolved effort and marks automatic choices as defaults so subsequent steps can choose again.
+
 Each step sends derived Session history and its visible tool schemas. System messages contain the initial instructions and subsequent section updates. Tool calls run through the guarded pipeline, and every model-visible fact is logged before the request is derived. The loop passes the complete raw call batch to `ctx.tools.execute()`; built-in root registries preserve model-order results and exclusive barriers. Cancellation aborts current activity and, unless `keepInbox` is set, clears pending work; an interrupted stream finalizes the text already delivered.
 
 -----

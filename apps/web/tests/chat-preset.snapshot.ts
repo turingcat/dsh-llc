@@ -36,7 +36,12 @@ describe('chat agent preset', () => {
   let tripwire: ReturnType<typeof watchConsole> | undefined
 
   beforeAll(async () => {
-    scaffold = await launchWebScaffold({ replayFixture: FIXTURE, compareReplaySession: true, paceMs: 10 })
+    scaffold = await launchWebScaffold({
+      agentPresets: { default: 'standard', desktopModes: { attachmentBytes: 65536 } },
+      replayFixture: FIXTURE, compareReplaySession: true, paceMs: 10,
+      extraOverlayPath: fileURLToPath(new URL('../../desktop-host/cordis.patch.yml', import.meta.url)),
+      extraInstallAnchors: [fileURLToPath(new URL('../../desktop-host/package.json', import.meta.url))],
+    })
     disposeInjectedPrompt = scaffold.ctx.systemPrompt.section({
       name: 'test:injected-prompt',
       order: 999,
@@ -76,7 +81,7 @@ describe('chat agent preset', () => {
     if (failures.length > 1) throw new AggregateError(failures, 'chat preset smoke teardown failed')
   })
 
-  it('sends only the two web tools even when the Host and the Agent register additional tools', () => {
+  it('omits tools for direct answers even when the Host and the Agent register additional tools', () => {
     const session = agentHandle.agent.session
     const requestHeader = session.requestHeader()
     if (requestHeader === undefined) throw new Error('the chat agent issued no model request')
@@ -86,7 +91,7 @@ describe('chat agent preset', () => {
       : [])
 
     expect(system?.content).toEqual([{ type: 'text', text: '该助手为DeepSeek，由深度求索公司创造。' }])
-    expect(requestHeader.tools?.map(tool => tool.name)).toEqual(['web_fetch', 'web_search'])
+    expect(requestHeader.tools).toBeUndefined()
     expect(injected.map(message => message.kind)).toEqual(['latest-reminder'])
     expect(injected[0]?.text).toMatch(/^<system-reminder>\n\d{4}-\d{2}-\d{2},[^,\n]+,,Web,[^,\n]+\n<\/system-reminder>$/u)
     expect(scaffold.ctx.agentPresets.serviceFor(agentHandle.agent, 'compaction')).toBeDefined()
@@ -112,6 +117,11 @@ describe('chat agent preset', () => {
 
     const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
+    expect(await page.getByRole('radiogroup').count()).toBe(0)
+    await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+    // The scaffold's Standard default applies to the new task, while the recorded task keeps Chat.
+    await page.getByRole('radio', { name: 'Work', checked: true }).waitFor()
+    expect(scaffold.ctx.agentPresets.composedPreset(agentHandle.agent.ctx)).toBe('chat')
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 60_000)

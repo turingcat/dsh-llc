@@ -645,7 +645,20 @@ export class ReactLoopAgent implements Agent {
     let config: LlmCallConfig
     let preparedCall: PreparedLlmCall | undefined
     try {
-      preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal)
+      const efforts = this.options.requestDefaults?.(this, step).efforts
+      if (efforts && proposedConfig.reasoningEffort === undefined) {
+        const call = await this.loopCtx.llm.prepareCall(proposedConfig, signal, (controls, model) => {
+          const levels = model.reasoning?.efforts
+          const match = efforts.map(id => levels?.find(level => level.id === id)).find(Boolean)
+          return match ? { ...controls, reasoningEffort: match.id } : controls
+        })
+        // Automatic choices are re-evaluated on the next step, including after resume.
+        preparedCall = call.config.reasoningEffort === undefined ? call : {
+          ...call, adapterDefaults: { ...call.adapterDefaults, reasoningEffort: true },
+        }
+      } else {
+        preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal)
+      }
       config = preparedCall.config
     } catch (error: unknown) {
       // Middleware may serve an unregistered route; terminal dispatch still requires an adapter.
@@ -736,7 +749,9 @@ export class ReactLoopAgent implements Agent {
       this.frozenMessages.add(message)
     }
     Object.freeze(boundaryMessages)
+    const inlineFileBytes = this.options.requestDefaults?.(this, position.step).inlineFileBytes
     const request = markAgentLoopRequest(Object.freeze({
+      ...inlineFileBytes === undefined ? {} : { inlineFileBytes },
       ...header.config,
       messages: boundaryMessages,
       toolHistory: session.toolHistory(),

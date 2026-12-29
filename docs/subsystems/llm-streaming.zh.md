@@ -676,6 +676,8 @@ type LlmRequestPurpose = Extract<keyof LlmRequestPurposeMap, string>
  * @typeParam Purpose - declared purpose keys for callers; forwarding adapters may accept `string`.
  */
 interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
+  /** Project uploaded files into bounded UTF-8 data instead of execution paths. */
+  inlineFileBytes?: number
   /** Registered provider route selecting the adapter instance. */
   provider: string
   model: string

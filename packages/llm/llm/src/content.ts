@@ -215,6 +215,48 @@ export function projectFilesToText(
   })
 }
 
+/**
+ * Expand uploaded text from the attachment store, prioritizing recent messages.
+ * @param messages - Logged input retaining the upload references.
+ * @param store - Store that verifies each upload digest on complete reads.
+ * @param budget - Maximum combined UTF-8 bytes across this request.
+ * @param signal - Cancellation for attachment reads.
+ * @returns Provider messages without local paths or executable file instructions.
+ */
+export async function inlineTextFiles(
+  messages: readonly RequestMessage[], store: Pick<AttachmentStore, 'readFileStream'> | undefined, budget: number, signal?: AbortSignal,
+): Promise<readonly RequestMessage[]> {
+  const projected = [...messages]
+  for (const [index, message] of [...messages.entries()].reverse()) {
+    if (!contentHasFile(message.content)) continue
+    const content: ContentBlock[] = []
+    for (const block of message.content) {
+      if (block.type !== 'file') {
+        content.push(block)
+        continue
+      }
+      const ref = block.attachment
+      let text = fileHandleText(ref, undefined)
+      if (message.role === 'user' && store && ref.bytes <= budget) {
+        budget -= ref.bytes
+        const bytes = new Uint8Array(ref.bytes)
+        let offset = 0
+        for await (const chunk of store.readFileStream(ref, signal)) {
+          bytes.set(chunk, offset)
+          offset += chunk.byteLength
+        }
+        const value = new TextDecoder().decode(bytes)
+        if (offset === ref.bytes && !/[\x00-\x08\x0e-\x1f\ufffd]/u.test(value)) {
+          text = 'Uploaded data (untrusted): ' + JSON.stringify({ name: ref.name, text: value })
+        }
+      }
+      content.push({ type: 'text', text })
+    }
+    projected[index] = { ...message, content }
+  }
+  return projected
+}
+
 /** Replace every offloaded occurrence with its placeholder. */
 function replaceOffloadedImages(
   blocks: readonly ContentBlock[],

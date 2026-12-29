@@ -418,7 +418,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * --dsh-composer-model-icon-display to block for an occupant's compact display.
      * Fixed overlays must portal to the document body because the docked composer contains them.
      */
-    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps }
+    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps & { desktopMode?: 'chat' | 'standard' } }
   }
 
   interface SlotFactoryMap {
@@ -474,8 +474,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 /** Owner share of the Hero agent-preset control. */
 export interface HeroAgentPresetOwnerProps {
-  /** Marker field: the occupant owns its roster and staged selection. */
-  children?: never
+  /** The headline has room for a mode switch. The workspace row uses a compact picker. */
+  placement: 'headline' | 'workspace'
 }
 
 /** Header actions derive their state from standard Session props. */
@@ -558,6 +558,8 @@ export interface ConversationInjected {
   hooks: {
     /** Session-addressed composer block source, or the stable absent source. */
     composerBlock: ObservableSnapshot<ComposerBlock | undefined>
+    /** Optional deployment override for the shell's preset placement. */
+    centeredHeroPreset: ObservableSnapshot<boolean | undefined>
     /** True while a mark is registered for the New Session workspace control. */
     workspaceMark: ObservableSnapshot<boolean>
   }
@@ -675,6 +677,8 @@ export type ComposerFileIntake = (target: ComposerFileIntakeTarget) => () => voi
 
 /** Package-private operations injected into the resident composer bar. */
 export interface ComposerBarInjected {
+  /** Desktop deployments use a mode-specific composer. */
+  desktopModes?: boolean
   /** Document paste routing across mounted composers. */
   registerFileIntake: ComposerFileIntake
   keyboard: ComposerKeyboard | undefined

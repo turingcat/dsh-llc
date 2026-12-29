@@ -363,6 +363,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     },
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       hooks: {
+        centeredHeroPreset: config.centeredHeroPreset,
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
         workspaceMark,
       },
@@ -504,11 +505,15 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       const shell = inputHub.shell(sessionId)
       const inputTriggers = inputHub.inputTriggers(sessionId)
       const bridge = hostPathBridge()
+      const desktopModes = config.centeredHeroPreset.getSnapshot() ?? ('dshDesktop' in globalThis)
       return {
+        desktopModes,
         registerFileIntake: fileIntake,
         keyboard: shell,
         addFiles: (files, directories = new Set()) => {
-          if (sessions.binding(sessionId) === undefined) return t('file.sessionUnavailable')
+          const binding = sessions.binding(sessionId)
+          if (binding === undefined) return t('file.sessionUnavailable')
+          const chat = desktopModes && binding.session.projections.faceOf('agentPreset').getSnapshot() === 'chat'
           const { phase } = shell.snapshot
           if (phase === 'adjudicating' || phase === 'submitting' || phase === 'sending') {
             return t('attachment.dropBlocked')
@@ -517,8 +522,8 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           const references: ReferenceInsert[] = []
           for (const file of files) {
             const directory = directories.has(file)
-            if (bridge === undefined && directory) return t('attachment.directoryDesktopOnly')
-            const path = bridge?.pathFor(file) ?? ''
+            if ((chat || bridge === undefined) && directory) return t('attachment.directoryDesktopOnly')
+            const path = chat ? '' : bridge?.pathFor(file) ?? ''
             if (directory && path === '') return t('attachment.pathUnavailable')
             if (path === '' || (!directory && isImageMediaType(file.type))) {
               uploads.push(file)

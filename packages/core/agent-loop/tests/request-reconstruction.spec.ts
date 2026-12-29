@@ -215,6 +215,27 @@ describe('request stability across the loop', () => {
       event.type === 'request/header' ? [event.data.reason] : [])).toEqual(['initial', 'series'])
   })
 
+  it('records supported step defaults without pinning them over later choices', async () => {
+    const adapter = new MockAdapter([textResponse('one'), textResponse('two'), textResponse('three')], {
+      efforts: ['off', 'medium', 'high'].map(id => ({ id: brandString<ReasoningEffortId>(id), name: id })),
+    })
+    const ctx = await harness(adapter)
+    let preferred = ['none', 'off']
+    const agent = await createTestAgent(ctx, brandString<SessionId>('step-default'), {
+      provider: 'mock', model: 'mock', requestDefaults: () => ({ efforts: preferred }),
+    })
+    send(agent, 'first')
+    await waitForIdle(ctx, agent)
+    expect(agent.model.current()?.reasoningEffort).toBeUndefined()
+    preferred = ['medium']
+    send(agent, 'second')
+    await waitForIdle(ctx, agent)
+    agent.model.select({ provider: 'mock', model: 'mock', reasoningEffort: brandString<ReasoningEffortId>('high') })
+    send(agent, 'third')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests.map(request => request.reasoningEffort)).toEqual(['off', 'medium', 'high'])
+  })
+
   it('logs adapter defaults, supports per-turn effort changes, and restores the effective value', async () => {
     const reasoning = {
       efforts: [

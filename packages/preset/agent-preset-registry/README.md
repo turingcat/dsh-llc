@@ -27,6 +27,8 @@ Choose an Agent’s tools, prompt sections and skills through declarative preset
 
 ### Minimal configuration
 
+Desktop hosts opt in with desktopModes.attachmentBytes. Built-in Chat uses a local title and the lowest supported effort, and offers authenticated Web tools on requests for current information, searches or URLs. It reads uploaded UTF-8 text up to the combined byte limit, newest messages first. Work prefers medium and requests higher effort for complex tasks or steps beyond the second. Explicit choices take precedence.
+
 ```yaml
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'

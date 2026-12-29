@@ -69,18 +69,6 @@ export function PresetPicker({
   state, developerTools, select, dismissRefusal, hint, triggerLabel, side, classes, label, notice, t,
 }: PresetPickerProps) {
   const [open, setOpen] = useState(false)
-  // The seq keys the banner, so picking the same broken preset twice replays
-  // it rather than leaving the first one silently in place.
-  const toastSeq = useRef(0)
-  const [toast, setToast] = useState<{ seq: number; error: Exclude<AgentPresetSeatState['error'], string | null> } | null>(null)
-
-  useEffect(() => {
-    if (state.error !== null && typeof state.error === 'object') {
-      toastSeq.current += 1
-      setToast({ seq: toastSeq.current, error: state.error })
-    } else setToast(null)
-  }, [state.error])
-
   const options = useMemo(
     () => state.options.filter(option => developerTools || !requiresCodingTools(option)),
     [state.options, developerTools],
@@ -144,11 +132,32 @@ export function PresetPicker({
           </>
         )}
       />}
-      {toast !== null && (
-        <RefusalToast key={toast.seq} error={toast.error} t={t} dismiss={dismissRefusal} />
-      )}
+      <PresetRefusal error={state.error} dismissRefusal={dismissRefusal} t={t} />
     </>
   )
+}
+
+/**
+ * Announce a refused preset even when no choice is currently available.
+ * @param props - Selection error, acknowledgment and localized text.
+ * @returns The current refusal or null after dismissal.
+ */
+export function PresetRefusal({ error, dismissRefusal, t }: Pick<PresetPickerProps, 'dismissRefusal' | 't'> & {
+  error: AgentPresetSeatState['error']
+}) {
+  // The seq keys the banner, so picking the same broken preset twice replays
+  // it rather than leaving the first one silently in place.
+  const toastSeq = useRef(0)
+  const [toast, setToast] = useState<{ seq: number; error: Exclude<AgentPresetSeatState['error'], string | null> } | null>(null)
+
+  useEffect(() => {
+    if (error !== null && typeof error === 'object') {
+      toastSeq.current += 1
+      setToast({ seq: toastSeq.current, error })
+    } else setToast(null)
+  }, [error])
+
+  return toast === null ? null : <RefusalToast key={toast.seq} error={toast.error} t={t} dismiss={dismissRefusal} />
 }
 
 /** The toast of one refused selection, acknowledging it once it has been shown. */

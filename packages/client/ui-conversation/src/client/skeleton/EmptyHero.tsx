@@ -78,6 +78,8 @@ export interface HeroShellProps {
   t: HeroTranslate
   /** Authorized renderer for the hero brand-mark and headline slots. */
   renderSlot: ConversationContentProps['renderSlot']
+  /** Show the mode switch below the heading when the workspace row omits it. */
+  centeredPreset?: boolean
   /** Text shown instead of the default headline and preview badge. */
   headline?: string | undefined
   /**
@@ -143,11 +145,11 @@ function HeroFish({ hovering }: { hovering: boolean }) {
 }
 
 /**
- * Render the hero chrome (headline only; no composer, no workspace row).
+ * Render the hero heading and optional mode switch.
  * @param props - see {@link HeroShellProps}.
  * @returns the centered hero element tree.
  */
-export function HeroShell({ t, renderSlot, headline, standalone = false, children }: HeroShellProps) {
+export function HeroShell({ t, renderSlot, headline, centeredPreset, standalone = false, children }: HeroShellProps) {
   const [hovering, setHovering] = useState(false)
   let title: ReactNode
   if (headline !== undefined) {
@@ -182,7 +184,7 @@ export function HeroShell({ t, renderSlot, headline, standalone = false, childre
           </span>
         </div>
         <div className={css.body}>
-          {/* The composer remains mounted outside this component. */}
+          {centeredPreset && renderSlot('conversation.hero.agentPreset', { placement: 'headline' })}
         </div>
       </div>
       {children}

@@ -156,6 +156,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Registry of YAML-declared presets and the revisions live Agents retain.',
     methods: [
       {
+        signature: 'desktopMode(agent: Agent): \'chat\' | \'standard\' | undefined',
+        description: 'Resolve only the desktop modes backed by shipped declarations.',
+        parameters: [{ name: 'agent', description: 'Agent whose active composition owns the request.' }],
+        returns: 'The mode, or undefined for custom presets and other deployments.',
+      },
+      {
+        signature: 'complexTask(agent: Agent): boolean',
+        description: 'Read the complexity signal from the latest claimed message.',
+        parameters: [{ name: 'agent', description: 'Agent preparing the next step.' }],
+        returns: 'Whether the latest human Work prompt requested a complex analysis.',
+      },
+      {
         signature: 'presetForSession(session: Session): string | null',
         description: 'Read the preset recorded for a Session, including selections no longer in the roster.',
         parameters: [{ name: 'session', description: 'Session whose committed preset selection is read.' }],
@@ -7964,7 +7976,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentOptions',
-    declaration: 'export interface AgentOptions {\n    provider?: string;\n    model?: string;\n    reasoningEffort?: ReasoningEffortId | undefined;\n    maxTokens?: number;\n}',
+    declaration: 'export interface AgentOptions {\n    provider?: string;\n    model?: string;\n    reasoningEffort?: ReasoningEffortId | undefined;\n    defaultSelection?: () => Readonly<ModelSelection>;\n    requestDefaults?: (agent: Agent, step: number) => {\n        readonly efforts?: readonly string[];\n        readonly localTitle?: boolean;\n        readonly inlineFileBytes?: number;\n    };\n    maxTokens?: number;\n}',
   },
   {
     name: 'AgentPauseId',
@@ -10056,7 +10068,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n}',
+    declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    inlineFileBytes?: number;\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n}',
   },
   {
     name: 'GenericCallView',
@@ -10848,7 +10860,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmDiscoveredModel',
-    declaration: 'export interface LlmDiscoveredModel {\n    id: string;\n    name?: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    inputModalities?: readonly ModelModality[];\n}',
+    declaration: 'export interface LlmDiscoveredModel {\n    id: string;\n    name?: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    inputModalities?: readonly ModelModality[];\n    reasoningEfforts?: readonly string[];\n}',
   },
   {
     name: 'LlmFailure',
@@ -10880,7 +10892,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmModelInfo',
-    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    badge?: LlmModelBadge;\n}',
+    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    pricing?: LlmModelPricing;\n    speedTier?: 1 | 2 | 3;\n    badge?: LlmModelBadge;\n}',
+  },
+  {
+    name: 'LlmModelPricing',
+    declaration: 'export interface LlmModelPricing {\n    kind: \'perMillion\' | \'perCall\' | \'free\' | \'dynamic\';\n    inputCnyPerMillion?: number;\n    outputCnyPerMillion?: number;\n    callCny?: number;\n}',
   },
   {
     name: 'LlmModelReasoningInfo',
@@ -11248,7 +11264,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MessageSourceMap',
-    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n    \'system-prompt\': SystemPromptMessageSource;\n}',
+    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n    \'system-prompt\': SystemPromptMessageSource;\n    wechat: WeChatMessageSource;\n}',
   },
   {
     name: 'MissingSessionWorktree',
@@ -11272,7 +11288,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelCatalogModel',
-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
+    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly pricing?: LlmModelPricing;\n    readonly speedTier?: 1 | 2 | 3;\n    readonly inputModalities?: readonly ModelModality[];\n    readonly badge?: LlmModelBadge;\n}',
   },
   {
     name: 'ModelCatalogSelection',
@@ -11572,7 +11588,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PiAiModelProfile',
-    declaration: 'export interface PiAiModelProfile {\n    id: string;\n    name?: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    input?: PiAiModality[];\n    reasoningEfforts?: false | PiAiReasoningEfforts;\n    compat?: PiAiCompatProfile;\n}',
+    declaration: 'export interface PiAiModelProfile {\n    id: string;\n    name?: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    input?: PiAiModality[];\n    reasoningEfforts?: false | PiAiReasoningEfforts;\n    compat?: PiAiCompatProfile;\n    pricing?: LlmModelPricing;\n    speedTier?: 1 | 2 | 3;\n}',
   },
   {
     name: 'PiAiPromptCacheKeyMode',
@@ -14793,6 +14809,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WebUpgradeRoute',
     declaration: 'export interface WebUpgradeRoute {\n    path: string;\n    handler: (req: IncomingMessage, socket: Duplex, head: Buffer, peer?: PeerScope) => void | Promise<void>;\n    auth?: WebAuthenticationRule;\n}',
+  },
+  {
+    name: 'WeChatMessageSource',
+    declaration: 'export interface WeChatMessageSource {\n    kind: \'wechat\';\n    wechatUserId: string;\n    receivedAt: number;\n    form?: \'notice\';\n    summary?: string;\n}',
   },
   {
     name: 'WeeklyInput',

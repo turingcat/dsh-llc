@@ -27,6 +27,8 @@ kind: "package-reference"
 
 ### 最小配置
 
+桌面 Host 可通过 desktopModes.attachmentBytes 启用双模式。内置对话使用本地标题和最低可用推理档位，用户请求实时信息、搜索或提供网址时按授权提供网页工具。上传的 UTF-8 文本按请求总字节数限制读取，优先处理较新的消息。工作模式优先选中档，复杂任务或第三步起请求较高档位。用户显式选择优先。
+
 ```yaml
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'

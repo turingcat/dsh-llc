@@ -443,6 +443,7 @@ export interface LaunchOptions {
   /** Preset selection default and additional declarative definitions for this scenario. */
   agentPresets?: {
     default: string
+    desktopModes?: { attachmentBytes: number }
     definitions?: import('@deepseek-ai/dsh-agent-preset-registry').PresetDefinition[]
   }
   /**
@@ -722,7 +723,10 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     ...['action-cards', 'client-ui-action-cards', 'creation-recommendations', 'client-ui-creation-recommendations',
       'plugin-recommendations', 'client-ui-plugin-recommendations'].map(id => ({ id, disabled: options.actionCards !== true })),
     ...options.agentPresets === undefined ? [] : [
-      { id: 'agent-preset-registry', config: { default: options.agentPresets.default } },
+      { id: 'agent-preset-registry', config: {
+        default: options.agentPresets.default,
+        ...options.agentPresets.desktopModes && { desktopModes: options.agentPresets.desktopModes },
+      } },
       { insert: (options.agentPresets.definitions ?? []).map(config => ({ id: `preset-${config.id}`, name: '@deepseek-ai/dsh-agent-preset', config })) },
     ],
     ...options.deepSeekWebApi === undefined ? [] : [

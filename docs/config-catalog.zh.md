@@ -168,6 +168,11 @@ export type Config = PresetDefinition
 export interface Config {
   /** Deployment default when the caller omits a preset. Without one, such a caller fails. */
   default?: string
+  /** Opt in to desktop modes with a request-wide text attachment budget. */
+  desktopModes?: {
+    /** Combined byte limit for text uploads included in one Chat request. */
+    attachmentBytes: number
+  }
   /** User-selected default; edited through Settings. */
   selectedDefault: Volatile<string | undefined>
 }
@@ -256,6 +261,8 @@ export interface Config {
   readonly nativeOpen?: never
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Require a live catalog entry before accepting a prompt. */
+  readonly requireCatalogModel?: boolean
   /** Maximum hits requested per expanded continuation window in `session/searchStream`. Defaults to 100. */
   readonly searchExpandedLimit?: number
 }
@@ -3068,7 +3075,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-llm-pi-ai`
 
 - `inject`: `llm`
-- `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `ChatTemplateKwargValue` (`@earendil-works/pi-ai`) · `GoogleCompat` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
+- `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `ChatTemplateKwargValue` (`@earendil-works/pi-ai`) · `GoogleCompat` (`@earendil-works/pi-ai`) · [`LlmModelPricing`](../packages/llm/llm/src/index.ts) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
 - `source`: [`packages/llm/llm-pi-ai/src/config.ts`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
@@ -3230,6 +3237,21 @@ export interface PiAiModelProfile {
   reasoningEfforts?: false | PiAiReasoningEfforts
   /** pi-ai wire-compatibility switches for this model, winning over the route's per field; one its protocol does not declare is refused. */
   compat?: PiAiCompatProfile
+  /**
+   * 展示用计价事实（含分组倍率的换算结果），由账号插件在模型发现时写入；
+   * 缺省表示该路由未携带价格数据，选择器不渲染价格行。与 compat 一样是
+   * 路由配置的一部分，但只流向展示面，不进入请求组装。
+   * @author logic
+   * @date 2026-11-06
+   */
+  pricing?: LlmModelPricing
+  /**
+   * 展示用速度档位（1=慢、2=中、3=快），来源同 {@link pricing}；
+   * 缺省表示未配置、不渲染徽章。
+   * @author logic
+   * @date 2026-11-06
+   */
+  speedTier?: 1 | 2 | 3
 }
 
 /**

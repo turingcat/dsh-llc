@@ -190,8 +190,14 @@ export class SessionCommandController {
             : { reasoningEffort: brandString<ReasoningEffortId>(request.reasoningEffort) }),
         }
         await this.ctx.llm.resolveCallConfig(selected)
+        const before = agent.model.current()
         agent.model.select(selected)
-        void this.ctx.agentDefaultModel.saveSelection(selected).catch((error: unknown) => {
+        const chat = this.ctx.get('agentPresets')?.desktopMode(agent) === 'chat'
+        if (chat && before?.provider === selected.provider && before.model === selected.model) {
+          return { selected: { ...selected } }
+        }
+        const saved = chat ? { provider: selected.provider, model: selected.model } : selected
+        void this.ctx.agentDefaultModel.saveSelection(saved).catch((error: unknown) => {
           this.ctx.logger.warn(
             `session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`,
           )
@@ -310,7 +316,7 @@ export class SessionCommandController {
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
       const agents = this.ctx.agents
-      const agentOptions = this.agents.agentOptions()
+      const agentOptions = this.agents.agentOptions(composition.agentPreset)
       const child = await source.data.fork(childId, {
         at: boundary,
         signal: this.lifetime.signal,

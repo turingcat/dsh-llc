@@ -9,6 +9,7 @@ import {
   createToolResultMessage,
   createUserMessage,
   fileHandleText,
+  inlineTextFiles,
   projectFilesToText,
   offloadedImageText,
   projectImagesForTextModel,
@@ -348,6 +349,29 @@ describe('file projection', () => {
       { role: 'user', content: [{ type: 'text', text: fileHandleText(block.attachment, '/copies/review.txt') }] },
     ])
     expect(input.content).toEqual([block])
+  })
+
+  it('reads the newest verified upload within budget and never passes a local path', async () => {
+    const files = ['history.txt', 'current.txt'].map(name => ({ role: 'user' as const, content: [fileBlock(name)] }))
+    const reads: string[] = []
+    const projected = await inlineTextFiles(files, {
+      async *readFileStream(ref) {
+        reads.push(ref.name)
+        yield new TextEncoder().encode('a'.repeat(42))
+      },
+    }, 42)
+    expect(reads).toEqual(['current.txt'])
+    expect(projected[0]?.content).toEqual([{ type: 'text', text: fileHandleText(fileBlock('history.txt').attachment, undefined) }])
+    expect(JSON.stringify(projected[1])).toContain('a'.repeat(42))
+    expect(files[1]?.content[0]?.type).toBe('file')
+  })
+
+  it('does not treat binary uploads as text', async () => {
+    const block = fileBlock('a.pdf')
+    const projected = await inlineTextFiles([{ role: 'user', content: [block] }], {
+      async *readFileStream() { yield new Uint8Array(42) },
+    }, 42)
+    expect(projected[0]?.content).toEqual([{ type: 'text', text: fileHandleText(block.attachment, undefined) }])
   })
 
   it('detects file blocks anywhere in message content', () => {

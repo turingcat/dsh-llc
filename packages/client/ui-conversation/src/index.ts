@@ -18,6 +18,7 @@ export type Config = ConversationConfig
 
 /** Live preferences projected to the browser. */
 export const Config = z.object({
+  centeredHeroPreset: z.boolean().volatile(),
   [BUSY_ENTER_FIELD]: ConversationSettingsFields[BUSY_ENTER_FIELD].volatile(),
   maxConcurrentFileUploads: z.natural().min(1).default(2).volatile(),
 })

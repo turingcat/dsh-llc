@@ -40,6 +40,14 @@ export interface AgentOptions {
   model?: string
   /** Adapter-owned reasoning effort for the selected provider/model route. */
   reasoningEffort?: ReasoningEffortId | undefined
+  /** Profile choice to restore on returning to a preset with no Session-specific preference. */
+  defaultSelection?: () => Readonly<ModelSelection>
+  /** Per-step defaults. The adapter's declared capabilities and explicit efforts take precedence. */
+  requestDefaults?: (agent: Agent, step: number) => {
+    readonly efforts?: readonly string[]
+    readonly localTitle?: boolean
+    readonly inlineFileBytes?: number
+  }
   /** Maximum output tokens for each conversation-model request. */
   maxTokens?: number
 }

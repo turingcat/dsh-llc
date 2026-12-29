@@ -5,7 +5,8 @@ import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { bindScopeParent, createScope, scopeOf, scopeParentOf, type Scope, type ScopeKey, type ScopeParentBinding } from '@deepseek-ai/dsh-scope'
 import { stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { isBuiltInPreset } from './display.ts'
+import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 // Type-only: the optional `settings` service this registry keeps off the generated pages.
 import type {} from '@deepseek-ai/dsh-settings'
@@ -55,6 +56,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
   static inject = ['loader', 'sessionProjections', 'agents']
   static Config = z.object({
     default: z.string(),
+    desktopModes: z.union([z.const(undefined), z.object({ attachmentBytes: z.number().step(1).min(1).required() })]),
     selectedDefault: z.string().volatile(),
   })
   private agentPresetProjectionHandle!: ProjectionHandle<string | null>
@@ -63,6 +65,8 @@ export class AgentPresetRegistry extends TypertRemoteService {
   private readonly definitions = new Map<string, Definition>()
   private readonly generations = new Map<ScopeKey, Generation>()
   private readonly bindings = new WeakMap<ScopeKey, Binding>()
+  private readonly complexTasks = new WeakSet<Agent>()
+  private readonly selections = new WeakMap<Agent, Map<string, Readonly<ModelSelection>>>()
   private readonly switches = new Map<string, Promise<unknown>>()
 
   constructor(ctx: Context, public config: Config) {
@@ -75,6 +79,15 @@ export class AgentPresetRegistry extends TypertRemoteService {
     this.agentPresetProjectionHandle = await ctx.sessionProjections.register(agentPresetProjectionDefinition)
     this.selectableProjectionHandle = await ctx.sessionProjections.register(agentPresetSelectableProjectionDefinition)
     ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
+    ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+      if (message.source.kind !== 'user' || this.desktopMode(agent) !== 'standard') return
+      const query = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(' ')
+      if (/多步骤?|跨模块|复杂任务|深入分析|深度推理|系统性分析|根因分析|\b(?:multi-step|cross-module|root cause analysis|think deeply)\b/i.test(query)) {
+        this.complexTasks.add(agent)
+      } else {
+        this.complexTasks.delete(agent)
+      }
+    })
     ctx.on('session/event', (session, event) => {
       if (event.type === 'agent-preset/selected') ctx.emit('agent-preset/selected', session.id, event.data.agentPreset)
     })
@@ -92,6 +105,27 @@ export class AgentPresetRegistry extends TypertRemoteService {
     const composed = this.composedPreset(agent.ctx)
     if (composed === undefined || this.agentPresetProjectionHandle.stateOf(agent.session) !== null) return
     agent.session.append('agent-preset/selected', { agentPreset: composed })
+  }
+
+  /**
+   * Resolve only the desktop modes backed by shipped declarations.
+   * @param agent - Agent whose active composition owns the request.
+   * @returns The mode, or undefined for custom presets and other deployments.
+   */
+  desktopMode(agent: Agent): 'chat' | 'standard' | undefined {
+    if (!this.config.desktopModes) return undefined
+    const label = this.remoteLabel(agent)
+    if (!label || !isBuiltInPreset(label)) return undefined
+    return label.id === 'chat' || label.id === 'standard' ? label.id : undefined
+  }
+
+  /**
+   * Read the complexity signal from the latest claimed message.
+   * @param agent - Agent preparing the next step.
+   * @returns Whether the latest human Work prompt requested a complex analysis.
+   */
+  complexTask(agent: Agent): boolean {
+    return this.complexTasks.has(agent)
   }
 
   /** Default preset for a subsequently created session; undefined when the deployment configures none. */
@@ -428,8 +462,22 @@ export class AgentPresetRegistry extends TypertRemoteService {
       const current = this.definitions.get(agentPreset)?.generation
       if (current !== undefined && this.generationFor(agent.ctx) === current
         && this.agentPresetProjectionHandle.stateOf(agent.session) === agentPreset) return agentPreset
+      const previous = this.desktopMode(agent)
       const preset = await this.recompose(agent.ctx, agentPreset)
       agent.session.append('agent-preset/selected', { agentPreset: preset.id })
+      const mode = this.desktopMode(agent)
+      if (previous !== mode && (previous || mode)) {
+        const route = agent.model.current()
+        if (route) {
+          const selections = this.selections.get(agent) ?? new Map<string, Readonly<ModelSelection>>()
+          if (previous) selections.set(previous, route)
+          this.selections.set(agent, selections)
+          const saved = mode === 'chat' ? selections.get(mode) : selections.get('standard') ?? agent.options.defaultSelection?.()
+          const next = saved && saved.provider === route.provider && saved.model === route.model
+            ? saved : { provider: route.provider, model: route.model }
+          if (route.reasoningEffort !== next.reasoningEffort) agent.model.select(next)
+        }
+      }
       return preset.id
     })
     const guard = turn.catch(() => undefined)

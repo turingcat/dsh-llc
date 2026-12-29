@@ -37,7 +37,7 @@ import css from './InputBar.module.css'
 export type InputBarProps = ComposerBarProps<keyof typeof inputBarChildren>
 
 export const InputBar = memo(function InputBar({
-  useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
+  desktopModes, useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
   retryFileUpload, registerFileIntake,
   toggleCommandMenu, stop, retry, resumeQueue, t,
   renderSlot, renderSlotChain, useBusyEnter, useFileUploads, useNotices, useLexicon, useMenuLauncher, useStopShortcut,
@@ -66,6 +66,8 @@ export const InputBar = memo(function InputBar({
   const [resumingQueue, setResumingQueue] = useState(false)
   useEffect(() => { setActivity(false) }, [sessionId])
   const promptError = useSession(s => s.promptError) ?? null
+  const preset = useProjection('agentPreset')
+  const desktopMode = desktopModes && (preset === 'chat' || preset === 'standard') ? preset : undefined
   const running = useSession(s => s.running) ?? false
   const retryableFailure = useProjection('conversationContinuation') ?? undefined
   const pendingHumanInput = useProjection('inbox', inbox =>
@@ -537,8 +539,8 @@ export const InputBar = memo(function InputBar({
               onChange={onPickFiles}
             />
             <div className={css.modes}>
-              {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked })}
-              {sessionId === undefined ? null : renderSlot('conversation.input.plan', { locked })}
+              {sessionId === undefined || desktopMode === 'chat' ? null : renderSlot('conversation.input.permission', { locked })}
+              {sessionId === undefined || desktopMode === 'chat' ? null : renderSlot('conversation.input.plan', { locked })}
             </div>
             {input === undefined || sessionId === undefined
               ? null
@@ -550,7 +552,7 @@ export const InputBar = memo(function InputBar({
                 ? null
                 : renderSlot('conversation.input.right', {})}
               {sessionId !== undefined && (
-                <div className={css.model}>{renderSlot('conversation.input.model', { locked: modelSeatLocked })}</div>
+                <div className={css.model}>{renderSlot('conversation.input.model', { locked: modelSeatLocked, ...desktopMode && { desktopMode } })}</div>
               )}
             </div>
             {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>

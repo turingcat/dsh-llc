@@ -1,6 +1,33 @@
 .root {
   position: relative;
+  display: flex;
+  align-items: center;
   min-width: 0;
+}
+
+.thinking {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.thinking span { display: var(--dsh-composer-model-text-display, block); }
+.thinking:disabled { color: var(--dsw-alias-label-dimmed); cursor: default; }
+.thinking:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); }
+.thinking:hover:enabled { background: var(--dsw-alias-interactive-bg-hover); }
+.thinking[aria-pressed='true'] {
+  color: var(--dsw-alias-state-business-primary);
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }
 
 /* Figma 313:14108 ToggleButton: 13/20 regular secondary label, 4px gap,
