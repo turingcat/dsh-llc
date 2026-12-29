@@ -5,6 +5,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { inspect, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
@@ -13,6 +14,45 @@ import { createPluginProfile } from '../src/project-manager.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 
 const OFFICE_SKILLS = ['office']
+
+/**
+ * Retry one rolled-back Windows pnpm swap in the private smoke profile.
+ * @param install - Authenticated loopback request for the local fixture bundle.
+ * @param profile - This smoke run's profile directory.
+ * @param platform - Platform running the bundled package manager.
+ * @returns The final installation response body for the independent route check.
+ */
+export async function installSmokePlugin(
+  install: () => Promise<Response>, profile: string, platform = process.platform,
+): Promise<string> {
+  const manifest = join(profile, 'package.json')
+  const windowsEperm = -4048 >>> 0 // Windows exposes libuv UV_EPERM as an unsigned process exit status.
+  for (let attempt = 1; ; attempt++) {
+    const response = await install()
+    const body = await response.text()
+    if (!response.ok) throw new Error(`desktop runtime: smoke install HTTP ${response.status}: ${body}`)
+    const result = JSON.parse(body) as {
+      application?: string
+      stage?: string
+      changed?: boolean
+      packageResult?: { output?: string; kind?: string; timedOut?: boolean; exitCode?: number }
+    }
+    if (result?.application === 'applied') return body
+    const run = result?.packageResult
+    // The manager has awaited pnpm, restored its files and released package.json.lock.
+    // Permission failures elsewhere, cancellation and partial changes are terminal.
+    const swap = typeof run?.output === 'string'
+      ? /^\[EPERM\] EPERM: operation not permitted, rename '(.+)\.\d+' -> '(.+)'$/mu.exec(run.output)
+      : null
+    if (platform !== 'win32' || attempt !== 1 || result?.stage !== 'install'
+      || result.application !== 'failed' || result.changed !== false || run?.kind !== 'permission'
+      || run.timedOut === true || run.exitCode !== windowsEperm || swap?.[1] !== manifest || swap[2] !== manifest) {
+      throw new Error(`desktop runtime: bundled pnpm plugin installation failed (attempt ${attempt}): ${body}`)
+    }
+    console.warn(`desktop runtime: retrying smoke install once after ${swap[0]}`)
+    await delay(500)
+  }
+}
 
 /**
  * Issue one loopback smoke HTTP request with keep-alive disabled, retrying once on a transient
@@ -263,12 +303,11 @@ export function apply(ctx) {
       const stderrSummary = hostStderr.trim() === '' ? '' : `; host stderr: ${hostStderr.trim().slice(-2000)}`
       throw new Error(`desktop runtime: plugin HTTP route failed (status ${String(pluginResponse.status)}, body ${JSON.stringify(pluginBody.slice(0, 200))}${stderrSummary})`)
     }
-    const installation = await request('installation', new URL('/desktop-smoke-install', ready.url), {
+    const installationResult = await installSmokePlugin(() => request('installation', new URL('/desktop-smoke-install', ready.url), {
       headers: { cookie }, timeoutMs: 120_000,
-    })
-    const installationResult = await installation.text()
+    }), profile)
     const installed = await request('installed', new URL('/desktop-smoke-installed', ready.url), { headers: { cookie }, timeoutMs: 30_000 })
-    if (!installation.ok || !installed.ok || await installed.text() !== 'installed plugin ready') {
+    if (!installed.ok || await installed.text() !== 'installed plugin ready') {
       throw new Error(`desktop runtime: bundled pnpm plugin installation failed: ${installationResult}`)
     }
     const skills = await request('skills', new URL('/desktop-smoke-skills', ready.url), { headers: { cookie }, timeoutMs: 120_000 })

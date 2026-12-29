@@ -9,7 +9,7 @@ import WebServer from '@deepseek-ai/dsh-host-webserver'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { assertOfficeSkillsLoadable, fetchSmokeEndpoint, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
+import { assertOfficeSkillsLoadable, fetchSmokeEndpoint, installSmokePlugin, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const boundary = vi.hoisted(() => ({
@@ -72,7 +72,7 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
       const path = request.url
       if (path === '/') response.end('<html>packaged fixture</html>')
       else if (path === '/desktop-smoke') response.end('plugin route ready')
-      else if (path === '/desktop-smoke-install') response.end('{}')
+      else if (path === '/desktop-smoke-install') response.end(JSON.stringify({ application: 'applied' }))
       else if (path === '/desktop-smoke-installed') response.end('installed plugin ready')
       else if (path === '/desktop-smoke-skills') response.end(JSON.stringify(loadedSkills))
       else if (path?.startsWith('/desktop-smoke-office/')) response.end('%PDF-1.7\nfixture\n%%EOF')
@@ -114,6 +114,43 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
   expect(boundary.stop).toHaveBeenCalledOnce()
   expect(smokeHome).toBeDefined()
   expect(existsSync(smokeHome!)).toBe(false)
+})
+
+describe('bundled pnpm smoke installation', () => {
+  const profile = join(tmpdir(), 'smoke', 'profiles', 'desktop')
+  const manifest = join(profile, 'package.json')
+  const output = `[EPERM] EPERM: operation not permitted, rename '${manifest}.1847656726' -> '${manifest}'`
+  const run = { exitCode: 4294963248, kind: 'permission', output }
+  const failed = { stage: 'install', application: 'failed', changed: false, packageResult: run }
+
+  it('retries the Windows profile swap once after rollback and reports the contention', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const install = vi.fn().mockResolvedValueOnce(Response.json(failed)).mockResolvedValueOnce(Response.json({ application: 'applied' }))
+    await expect(installSmokePlugin(install, profile, 'win32')).resolves.toContain('applied')
+    expect(install).toHaveBeenCalledTimes(2)
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining(output))
+  })
+
+  it('surfaces persistent Windows lock failures after the second attempt', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const install = vi.fn(async () => Response.json(failed))
+    await expect(installSmokePlugin(install, profile, 'win32')).rejects.toThrow('attempt 2')
+    expect(install).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['non-Windows', failed, 'linux'],
+    ['partial changes', { ...failed, changed: true }, 'win32'],
+    ['timeout', { ...failed, packageResult: { ...run, timedOut: true } }, 'win32'],
+    ['other profile', { ...failed, packageResult: { ...run, output: output.replaceAll(manifest, 'other') } }, 'win32'],
+    ['unrelated permission failure', { ...failed, packageResult: { ...run, output: 'EPERM: open' } }, 'win32'],
+    ['cancelled install', { ...failed, application: 'cancelled' }, 'win32'],
+    ['enablement', { ...failed, stage: 'enable' }, 'win32'],
+  ] as const)('fails immediately for %s', async (_reason, result, platform) => {
+    const install = vi.fn(async () => Response.json(result))
+    await expect(installSmokePlugin(install, profile, platform)).rejects.toThrow('attempt 1')
+    expect(install).toHaveBeenCalledOnce()
+  })
 })
 
 describe('assertOfficeSkillsLoadable', () => {
