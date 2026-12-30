@@ -76,13 +76,16 @@ const entry = session.readonlyView().getState('turnCount')
 
 `fork(childId, { at, meta?, signal? })` 通过数据所在上下文的 `sessionData` 服务创建可写子数据。子日志继承事件 `[0..at]`，标记继承切点，并用 fork 结果关闭在 `at` 处仍未关闭的一轮；后端在创建时提交完整的子日志。子 header 默认继承源 `cwd`，由 `meta.cwd` 覆盖；其他 header 字段只来自 `meta`。共享的父前缀止于 `at + 1`，即子数据的 `inheritedEventCount`；位于或超过 `persistedEventCount` 的切点未被存储，以 `SessionForkError`（错误码 `INVALID_BOUNDARY`）拒绝。
 
+绑定服务的 `createFork` 校验切点后，会在创建子会话前等待全部 `session-data/fork` 监听器完成。插件可通过 `await source.readEvents()` 读取完整父日志，包括切点之后的事件，再调用 `setMetadata(key, value)` 将插件专用字符串写入子会话继承标记的 `data.forkMetadata`。每次分叉都需重新提交必要的键，因为切点可能早于祖先标记。监听器失败或键重复会阻止写入子会话。默认标记省略该字段。字符串随子日志保存，日志读取者可见，插件应只写入非敏感标记。
+
 ### 错误
 
 | 错误码 | 触发条件 |
 |---|---|
 | `SESSION_DATA_CORRUPT` | 读取打开时发现已存储日志未通过 Session 校验；`cause` 携带校验错误 |
 | `SESSION_DATA_READONLY` | 对只读数据调用 `append` |
-| `SESSION_DATA_SERVICE_UNAVAILABLE` | 在已随插件过期的 `sessionData` 服务实例上调用 `create` 或 `open`，或核心数组数据拒绝它未实现的 `fork` |
+| `SESSION_DATA_SERVICE_UNAVAILABLE` | 在已随插件过期的 `sessionData` 服务实例上调用 `create`、`createFork` 或 `open`，或核心数组数据拒绝它未实现的 `fork` |
+| `SESSION_FORK_METADATA_CONFLICT` | 分叉监听器重复使用同一键，事件的 `AggregateError` 中包含此错误。 |
 
 已存储 Session 不存在或没有挂载持久化后端时，provider 原样传出 `dsh-session-persistence` 的 `SessionPersistenceNotFoundError`。在数据中不存在的事件处 fork 会从 `dsh-session` 抛出错误码为 `INVALID_BOUNDARY` 的 `SessionForkError`。
 
@@ -104,7 +107,7 @@ const entry = session.readonlyView().getState('turnCount')
 | [`src/augment.ts`](src/augment.ts) | 为 `SessionStore` 增加 `prepare` 的模块增强 |
 | [`src/augment-session.ts`](src/augment-session.ts) | 为 `Session` 增加 `readonlyView` 的模块增强 |
 
-`ReadonlyArraySessionData` 承载全部数组行为；仅凭 `writable` 标志就把它与 `SessionData` 的数组实现 `ArraySessionData` 区分开。其构造函数接收数据在整个生命周期内绑定的 `sessionData` 服务，即创建它的那个服务；扩展该类的 provider 通过受保护的 `service` getter 取得它，之后挂载的服务永远不会接管这份数据。`SessionDataService` 实例随其插件卸载或 restart 而过期：`SessionDataService.create` 与 provider 的 `open` 先调用受保护的 `assertLive(id)`，实例过期后它在触及存储之前就以 `SESSION_DATA_SERVICE_UNAVAILABLE` 拒绝，因此过期实例不会写入任何存储，写入存储之后也不再有可能失败的步骤。服务支撑的数据的 `fork` 经绑定服务的 `create` 进入，因此子数据绑定同一个服务；服务过期后则被拒绝。`getState` 与 `getStates` 转发给绑定的服务，其 `SessionStateRegistry` 以数据的只读视图为键保存每个 cell，并在读取时把它推进到日志末尾。`Session` 的数据在类本身已持有的 surface 日志之外保留自己的事件数组；每次追加同时提交到两者。`buildForkCreation` 计算带种子的子会话头部、`buildForkSeed` 日志与父来源边界，provider 的 `fork` 把它们交给 `create`。
+`ReadonlyArraySessionData` 承载全部数组行为；仅凭 `writable` 标志就把它与 `SessionData` 的数组实现 `ArraySessionData` 区分开。其构造函数接收数据在整个生命周期内绑定的 `sessionData` 服务，即创建它的那个服务；扩展该类的 provider 通过受保护的 `service` getter 取得它，之后挂载的服务永远不会接管这份数据。`SessionDataService` 实例随其插件卸载或 restart 而过期：`SessionDataService.create` 与 provider 的 `open` 先调用受保护的 `assertLive(id)`，实例过期后它在触及存储之前就以 `SESSION_DATA_SERVICE_UNAVAILABLE` 拒绝，因此过期实例不会写入任何存储，写入存储之后也不再有可能失败的步骤。服务支撑的数据的 `fork` 经绑定服务的 `createFork` 进入，因此子数据绑定同一个服务；服务过期后则被拒绝。`getState` 与 `getStates` 转发给绑定的服务，其 `SessionStateRegistry` 以数据的只读视图为键保存每个 cell，并在读取时把它推进到日志末尾。`Session` 的数据在类本身已持有的 surface 日志之外保留自己的事件数组；每次追加同时提交到两者。`buildForkCreation` 计算带种子的子会话头部、`buildForkSeed` 日志与父来源边界，provider 的 `fork` 把它们交给 `create`。
 
 </details>
 

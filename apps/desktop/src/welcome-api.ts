@@ -4,6 +4,9 @@ import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { ProductEventMap } from '@deepseek-ai/dsh-client-product-analytics/types'
 import type { DesktopLocale } from './locale.ts'
 
+/** IPC applies `credential` to every raw field. The `code` limit applies to the input box and the trimmed IPC value. */
+export const WELCOME_LOGIN_LIMITS = { credential: 512, code: 64 } as const
+
 /** Private native welcome channels, installed only while its window exists. */
 export const WELCOME_IPC = {
   signIn: 'dsh-welcome:sign-in',
@@ -38,12 +41,13 @@ export interface WelcomeOperations {
   /** @returns the pending notification, clearing it before another renderer can receive it. */
   takeNotice(): Promise<WelcomeNotice | undefined>
   /**
-   * Submit one OA password login through the account provider.
+   * Submit once through the configured account provider.
    * @param loginName - account login name.
-   * @param password - account password.
-   * @returns success, or the server's refusal message.
+   * @param password - account password, including any surrounding spaces.
+   * @param code - optional two-factor code. Blank input uses the two-argument call.
+   * @returns provisioning status on success, or a refusal or challenge for display.
    */
-  signIn(loginName: string, password: string): Promise<WelcomeSignInResult>
+  signIn(loginName: string, password: string, code?: string): Promise<WelcomeSignInResult>
 }
 
 /** The renderer receives localized copy, the sign-in action, and safe account snapshots. */

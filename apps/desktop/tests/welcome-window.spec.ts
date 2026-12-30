@@ -1,18 +1,22 @@
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
-import { needsWelcome, WELCOME_IPC } from '../src/welcome-api.ts'
+import { needsWelcome, WELCOME_IPC, type WelcomeApi } from '../src/welcome-api.ts'
 
 const electron = vi.hoisted(() => ({
   create: vi.fn<(options: unknown) => ReturnType<typeof createWindow>>(),
   root: '/desktop-app',
-  handlers: new Map<string, (event: unknown, value?: unknown, attributes?: unknown) => Promise<unknown>>(),
+  contextBridge: { exposeInMainWorld: vi.fn() },
+  ipcRenderer: { invoke: vi.fn() },
+  handlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
 }))
 vi.mock('electron', () => ({
+  contextBridge: electron.contextBridge,
+  ipcRenderer: electron.ipcRenderer,
   app: { getAppPath: () => electron.root },
   BrowserWindow: vi.fn(function (options: unknown) { return electron.create(options) }),
   ipcMain: {
-    handle: (name: string, handler: (event: unknown, value?: unknown, attributes?: unknown) => Promise<unknown>) => {
+    handle: (name: string, handler: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
       if (electron.handlers.has(name)) throw new Error(`duplicate IPC handler: ${name}`)
       electron.handlers.set(name, handler)
     },
@@ -44,6 +48,22 @@ const operations = {
   analyticsEnabled: async () => true,
   takeNotice: async () => undefined,
 }
+
+it('forwards both two-argument and verification submissions from the isolated welcome page', async () => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', argv: ['--dsh-welcome-locale=en'] })
+  try {
+    await import('../src/preload-welcome.ts')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshWelcome')?.[1] as WelcomeApi
+  await api.signIn('user', 'pass')
+  await api.signIn('user', 'pass', '012345')
+  expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
+    [WELCOME_IPC.signIn, 'user', 'pass'],
+    [WELCOME_IPC.signIn, 'user', 'pass', '012345'],
+  ])
+})
 
 describe('desktop welcome window', () => {
   it.each(['darwin', 'win32', 'linux'] as const)('keeps the %s preview fixed-size, sandboxed, and on the solid login background', (platform) => {
@@ -143,6 +163,29 @@ describe('desktop welcome window', () => {
     expect(electron.handlers.size).toBe(0)
   })
 
+  it('rejects malformed codes at IPC and keeps transport details in the main process', async () => {
+    const window = createWindow()
+    electron.create.mockReturnValue(window)
+    const signIn = vi.fn(operations.signIn)
+    const locale = resolveDesktopLocale('en')
+    await openWelcomeWindow(locale, { ...operations, signIn })
+    const own = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    const submit = electron.handlers.get(WELCOME_IPC.signIn)!
+    for (const code of [null, 123456, {}, 'x'.repeat(65), ' '.repeat(513), '1'.padStart(513)]) {
+      expect(await submit(own, 'user', 'pass', code)).toMatchObject({ ok: false })
+    }
+    expect(await submit(own, '   ', 'pass')).toMatchObject({ ok: false })
+    expect(signIn).not.toHaveBeenCalled()
+    await submit(own, ' user ', ' pass ', ' '.repeat(512))
+    expect(signIn).toHaveBeenCalledExactlyOnceWith('user', ' pass ')
+    const code = '0'.repeat(64)
+    await submit(own, 'user', 'pass', code.padStart(511) + ' ')
+    expect(signIn).toHaveBeenLastCalledWith('user', 'pass', code)
+    signIn.mockRejectedValueOnce(new Error('private response body'))
+    await expect(submit(own, 'user', 'pass')).resolves.toEqual({ ok: false, message: locale.messages.welcomeLoginUnavailable })
+    expect(signIn).toHaveBeenCalledTimes(3)
+  })
+
   it('does not show a superseded window when its delayed document finishes loading', async () => {
     const previous = createWindow()
     const current = createWindow()
@@ -182,6 +225,7 @@ describe('desktop welcome window', () => {
   })
 
   it('shows the entry until an account grant is stored, including after logout', () => {
+    expect(needsWelcome({ loggedIn: false, authConfigured: false })).toBe(false)
     expect(needsWelcome({ loggedIn: true })).toBe(false)
     expect(needsWelcome({ loggedIn: false })).toBe(true)
   })

@@ -107,6 +107,39 @@ describe('desktop welcome Web operations', () => {
     expect(await backend.account.signIn('user1', 'wrong')).toEqual({ ok: false, message: '密码错误' })
   })
 
+  it('sends the code only on explicit resubmission and projects safe results', async () => {
+    const host = transport()
+    const backend = await connectDesktopWelcome(url, host.send, undefined, { authNamespace: 'heybuddy' })
+    host.send.mockClear()
+    host.send.mockImplementationOnce(async (_input, init) => {
+      const { rpcId } = JSON.parse(init!.body as string) as { rpcId: string }
+      const value = { ok: false, message: 'Verification required', token: 'private' }
+      return Response.json({ type: 'server-response', rpcId, result: { ok: true, value } })
+    })
+    await expect(backend.account.signIn('user', ' pass ')).resolves.toEqual({ ok: false, message: 'Verification required' })
+    expect(host.send).toHaveBeenCalledOnce()
+    await expect(backend.account.signIn('user', ' pass ', ' 012345 ')).resolves.toEqual({ ok: true, provisioned: true })
+    expect(host.send).toHaveBeenCalledTimes(2)
+    const [input, init] = host.send.mock.calls[1]!
+    expect(input).toBe('http://127.0.0.1:19387/api/heybuddy/signIn')
+    expect(init).toMatchObject({ method: 'POST', redirect: 'error' })
+    const { payload } = JSON.parse(init!.body as string) as { payload: unknown }
+    expect(payload).toEqual({ args: { loginName: 'user', password: ' pass ', code: '012345' } })
+  })
+
+  it('keeps the legacy request for other namespaces when the code is blank', async () => {
+    const host = transport()
+    const backend = await connectDesktopWelcome(url, host.send, undefined, { authNamespace: 'exampleAuth' })
+    host.send.mockClear()
+    host.send.mockResolvedValueOnce(new Response(null, { status: 429 }))
+    await expect(backend.account.signIn('user', 'pass', ' ')).rejects.toThrow('429')
+    expect(host.send).toHaveBeenCalledOnce()
+    const [input, init] = host.send.mock.calls[0]!
+    expect(input).toBe('http://127.0.0.1:19387/api/exampleAuth/signIn')
+    const { payload } = JSON.parse(init!.body as string) as { payload: unknown }
+    expect(payload).toEqual({ args: { loginName: 'user', password: 'pass' } })
+  })
+
   it('rejects an unmatched sign-in envelope', async () => {
     const host = transport()
     host.send.mockImplementation(async (_input, init) => {

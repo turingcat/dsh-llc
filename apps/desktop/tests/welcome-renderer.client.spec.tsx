@@ -35,8 +35,7 @@ function mount(language = 'zh-CN', takeNotice = vi.fn<() => Promise<WelcomeNotic
     document.querySelector('img')!.alt,
     document.querySelector('#login-title')!.textContent,
     document.querySelector('#login-description')!.textContent,
-    input('#login-name').placeholder + ' [text]',
-    input('#login-password').placeholder + ' [password]',
+    ...Array.from(form.querySelectorAll('input'), field => `${field.placeholder} [${field.type}]`),
     ...[...document.querySelectorAll('button')].filter(item => item.closest('[hidden]') === null)
       .map(item => `${item.textContent || item.getAttribute('aria-label')}${item.disabled ? ' [disabled]' : ''}`),
     '',
@@ -48,6 +47,7 @@ describe('desktop welcome presentation', () => {
   it.each(['zh-CN', 'en'])('renders the %s login form', async (language) => {
     const view = mount(language)
     expect(view.document.documentElement.lang).toBe(language)
+    expect(view.document.forms).toHaveLength(1)
     expect(view.document.querySelector('img')!.getAttribute('src')).toBe('assets/logo.png')
     await expect(view.copy()).toMatchFileSnapshot(`./expected/welcome/${language}.expected.txt`)
     expect(view.input('#login-name').type).toBe('text')
@@ -92,29 +92,87 @@ it('submits the trimmed login name with the password exactly once per submission
   expect(view.api.signIn).toHaveBeenCalledExactlyOnceWith('user1', 'p@ss')
   expect(view.button('#sign-in').disabled).toBe(true)
   await act(async () => { pending.resolve({ ok: true, provisioned: true }); await pending.promise })
+  expect(view.form.querySelectorAll('input:disabled')).toHaveLength(3)
+  fireEvent.submit(view.form)
+  expect(view.api.signIn).toHaveBeenCalledOnce()
 })
 
-it('renders the server refusal beside the form and keeps the draft', async () => {
+it.each([
+  ['zh-CN', '#login-password'],
+  ['en', '#login-code'],
+])('restores keyboard focus after a blank refusal in %s from %s', async (language, field) => {
+  const view = mount(language)
+  const target = view.input(field)
+  fireEvent.change(view.input('#login-name'), { target: { value: 'user1' } })
+  fireEvent.change(view.input('#login-password'), { target: { value: 'pass' } })
+  target.focus()
+  const pending = Promise.withResolvers<WelcomeSignInResult>()
+  view.api.signIn.mockReturnValueOnce(pending.promise)
+  fireEvent.submit(view.form)
+  expect(view.form.querySelectorAll('input:disabled')).toHaveLength(3)
+  // Chromium drops focus on disabled controls. jsdom needs an explicit blur.
+  target.blur()
+  await act(async () => { pending.resolve({ ok: false, message: '  \t  ' }); await pending.promise })
+  expect(screen.getByRole('alert').textContent).toBe(view.api.messages.welcomeLoginUnavailable)
+  expect(target.disabled).toBe(false)
+  expect(document.activeElement).toBe(target)
+  expect(view.api.signIn).toHaveBeenCalledExactlyOnceWith('user1', 'pass')
+})
+
+it('waits for another explicit submission after a challenge and clears each submitted code', async () => {
+  const view = mount()
+  const code = screen.getByLabelText<HTMLInputElement>('双重验证码（如已启用）')
+  expect(code.autocomplete).toBe('one-time-code')
+  expect(code.maxLength).toBe(64)
+  expect(code.required).toBe(false)
+  expect(view.input('#login-name').maxLength).toBe(512)
+  fireEvent.change(view.input('#login-name'), { target: { value: ' user1 ' } })
+  fireEvent.change(view.input('#login-password'), { target: { value: ' pass ' } })
+  fireEvent.change(code, { target: { value: '  ' } })
+  view.api.signIn.mockResolvedValueOnce({ ok: false, message: '请填写双重验证码' })
+  await act(async () => { fireEvent.submit(view.form) })
+  expect(screen.getByRole('alert').textContent).toBe('请填写双重验证码')
+  expect(view.api.signIn).toHaveBeenCalledExactlyOnceWith('user1', ' pass ')
+  fireEvent.change(code, { target: { value: ' 012345 ' } })
+  expect(view.api.signIn).toHaveBeenCalledOnce()
+  view.api.signIn.mockResolvedValueOnce({ ok: false, message: '验证码错误' })
+  await act(async () => { fireEvent.submit(view.form) })
+  expect(view.api.signIn).toHaveBeenNthCalledWith(2, 'user1', ' pass ', '012345')
+  expect(screen.getByRole('alert').textContent).toBe('验证码错误')
+  expect(code.value).toBe('')
+  expect(document.activeElement).toBe(code)
+  fireEvent.change(code, { target: { value: '123456' } })
+  view.api.signIn.mockResolvedValueOnce({ ok: true, provisioned: false })
+  await act(async () => { fireEvent.submit(view.form) })
+  expect(view.api.signIn).toHaveBeenCalledTimes(3)
+  expect(view.api.signIn).toHaveBeenLastCalledWith('user1', ' pass ', '123456')
+  expect(view.button('#sign-in').textContent).toBe(view.api.messages.welcomeLoginSuccess)
+  expect(view.api.analytics).not.toHaveBeenCalled()
+})
+
+it.each(['账号或密码错误', '账号已锁定', '请使用通行密钥', '登录超时'])('shows %s without retrying', async (message) => {
   const view = mount()
   fireEvent.change(view.input('#login-name'), { target: { value: 'user1' } })
   fireEvent.change(view.input('#login-password'), { target: { value: 'wrong' } })
-  view.api.signIn.mockResolvedValueOnce({ ok: false, message: '密码错误' })
+  view.api.signIn.mockResolvedValueOnce({ ok: false, message })
   await act(async () => { fireEvent.submit(view.form) })
-  expect(view.document.querySelector('#login-error')!.textContent).toBe('密码错误')
+  expect(view.api.signIn).toHaveBeenCalledExactlyOnceWith('user1', 'wrong')
+  expect(screen.getByRole('alert').textContent).toBe(message)
   expect(view.input('#login-name').value).toBe('user1')
   expect(view.button('#sign-in').disabled).toBe(false)
 })
 
-it('renders the rejection message when the submission throws, and the blank notice for an empty refusal', async () => {
+it('shows a localized failure for transport errors and empty refusals', async () => {
   const view = mount()
   fireEvent.change(view.input('#login-name'), { target: { value: 'user1' } })
   fireEvent.change(view.input('#login-password'), { target: { value: 'pass' } })
   view.api.signIn.mockRejectedValueOnce(new Error('transport gone'))
   await act(async () => { fireEvent.submit(view.form) })
-  expect(view.document.querySelector('#login-error')!.textContent).toBe('transport gone')
+  expect(screen.getByRole('alert').textContent).toBe(view.api.messages.welcomeLoginUnavailable)
+  expect(view.api.signIn).toHaveBeenCalledOnce()
   view.api.signIn.mockResolvedValueOnce({ ok: false, message: '' })
   await act(async () => { fireEvent.submit(view.form) })
-  expect(view.document.querySelector('#login-error')!.textContent).toBe(view.api.messages.welcomeLoginBlank)
+  expect(screen.getByRole('alert').textContent).toBe(view.api.messages.welcomeLoginUnavailable)
 })
 
 it('shows the success state once the account stream reports the stored credential', async () => {
@@ -124,6 +182,7 @@ it('shows the success state once the account stream reports the stored credentia
   receive(stored())
   expect(view.button('#sign-in').textContent).toBe(messages.welcomeLoginSuccess)
   expect(view.button('#sign-in').disabled).toBe(true)
+  expect(view.form.querySelectorAll('input:disabled')).toHaveLength(3)
   view.unmount()
   expect(view.stopAccount).toHaveBeenCalledOnce()
 })

@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, ipcMain, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent } from 'electron'
 import type { DesktopLocale } from './locale.ts'
-import { WELCOME_IPC, type WelcomeOperations, type WelcomeSignInResult } from './welcome-api.ts'
+import { WELCOME_IPC, WELCOME_LOGIN_LIMITS, type WelcomeOperations, type WelcomeSignInResult } from './welcome-api.ts'
 
 /** Solid background the welcome window paints before its document loads; the login form's own light palette. */
 const WELCOME_BACKGROUND = '#ffffff'
@@ -48,9 +48,6 @@ export function welcomeWindowOptions(platform: NodeJS.Platform, locale: DesktopL
 
 let disposeActiveHandlers: (() => void) | undefined
 
-/** Login and password bounds validated before the submission leaves the process. */
-const CREDENTIAL_MAX_LENGTH = 512
-
 /**
  * Open the process's sole welcome window with desktop-owned operations.
  * Replaces IPC ownership immediately; the caller closes the previous native window.
@@ -94,14 +91,25 @@ export async function openWelcomeWindow(locale: DesktopLocale, operations: Welco
     } else throw new Error('desktop welcome: invalid analytics event')
   })
   ipcMain.handle(WELCOME_IPC.takeNotice, async (event) => { assertSender(event); return operations.takeNotice() })
-  ipcMain.handle(WELCOME_IPC.signIn, async (event, loginName: unknown, password: unknown): Promise<WelcomeSignInResult> => {
+  ipcMain.handle(WELCOME_IPC.signIn, async (event, loginName: unknown, password: unknown, code?: unknown): Promise<WelcomeSignInResult> => {
     assertSender(event)
     if (typeof loginName !== 'string' || typeof password !== 'string'
-      || loginName.length === 0 || password.length === 0
-      || loginName.length > CREDENTIAL_MAX_LENGTH || password.length > CREDENTIAL_MAX_LENGTH) {
+      || loginName.length > WELCOME_LOGIN_LIMITS.credential || password.length > WELCOME_LOGIN_LIMITS.credential
+      || (code !== undefined && (typeof code !== 'string' || code.length > WELCOME_LOGIN_LIMITS.credential))) {
       return { ok: false, message: '' }
     }
-    return operations.signIn(loginName, password)
+    const name = loginName.trim()
+    const verificationCode = code?.trim() ?? ''
+    if (name === '' || password === '' || verificationCode.length > WELCOME_LOGIN_LIMITS.code) {
+      return { ok: false, message: '' }
+    }
+    try {
+      if (verificationCode) return await operations.signIn(name, password, verificationCode)
+      return await operations.signIn(name, password)
+    } catch (_requestFailed) {
+      // Transport exceptions can include response bodies. Only provider results carry display text.
+      return { ok: false, message: locale.messages.welcomeLoginUnavailable }
+    }
   })
   window.once('closed', disposeHandlers)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

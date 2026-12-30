@@ -197,7 +197,14 @@ export function validateSessionEventData(
       }
     }
   }
-  if (event.type === 'request/header') {
+  if (event.type === 'session/end-seed' && isRecord(data) && data['forkMetadata'] !== undefined) {
+    const metadata = data['forkMetadata']
+    if (data['inherited'] !== true || !isRecord(metadata) || Object.values(metadata).some(value => typeof value !== 'string')) {
+      throw /* plain-error: Invalid persisted Session marker. */ new Error(
+        `${subject} requires a string record for forkMetadata on an inherited marker`,
+      )
+    }
+  } else if (event.type === 'request/header') {
     if (!isRecord(data)) throw new Error(`${subject} data must be an object`)
     const header = data['header']
     if (!isRecord(header)) throw new Error(`${subject} header must be an object`)

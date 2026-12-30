@@ -169,7 +169,11 @@ interface SessionEventMap {
    * writers — a concurrently live session holds its own boundary elsewhere,
    * so tolerating concurrent writers needs a signal beyond the log.
    */
-  'session/end-seed': { inherited?: true }
+  'session/end-seed': {
+    inherited?: true
+    /** Plugin-owned strings recorded at this fork's cut, outside model history. */
+    forkMetadata?: Record<string, string>
+  }
 }
 ```
 
@@ -920,6 +924,23 @@ interface CheckSessionLogResult {
 ```
 
 ```ts type-equiv
+/** A validated fork before storage commits the child and its inherited marker. */
+interface SessionDataFork {
+  /** Full parent view, including events after the inclusive cut. */
+  readonly source: ReadonlySessionData
+  readonly childId: SessionId
+  readonly at: SessionSeq
+  readonly signal?: AbortSignal
+  /**
+   * Record one string on the child's inherited marker before the listener settles.
+   * @param key - unique plugin-qualified key. A duplicate rejects the fork.
+   * @param value - durable value visible to Session log readers.
+   */
+  setMetadata(this: void, key: string, value: string): void
+}
+```
+
+```ts type-equiv
 /** Inputs of {@link ReadonlySessionData.fork}. */
 interface SessionForkOptions {
   /** Inclusive fork point: the child inherits events `[0..at]`. */
@@ -1509,6 +1530,16 @@ getStates(data: ReadonlySessionData, keys?: SessionStateKeySelection): SessionSt
 getStatesFromCache( _header: SessionHeader, _keys?: SessionStateKeySelection, _options?: { readonly acceptLowerFormatVersion?: boolean }, ): SessionStateSnapshot | undefined
 
 /**
+ * Prepare and store a fork through the provider bound to the source data.
+ * @param source - parent's read-only view, including events beyond the cut.
+ * @param childId - new Session identity.
+ * @param options - inclusive cut, child header fields and cancellation.
+ * @returns writable child data with the contributed metadata in its seed.
+ * @throws before creating storage if the cut is invalid or a listener fails.
+ */
+async createFork(source: ReadonlySessionData, childId: SessionId, options: SessionForkOptions): Promise<SessionData>
+
+/**
  * Validate a new Session's header and seed and create its storage.
  * Cancellation rejects with the signal's reason without waiting for storage.
  * The service closes any late writer. Its ID may remain occupied until then.
@@ -1901,6 +1932,27 @@ Awaited parallel durability checkpoint: every listener runs and the caller await
 Types: [Scoped](scope.zh.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="session-data-events"></a>
+
+### `session-data/*` events
+
+<a id="session-datafork--parallel"></a>
+
+#### `session-data/fork` — parallel
+
+Contribute log-only metadata before the child is stored. A listener failure rejects the fork.
+
+```ts cordis-catalog
+/**
+ * Contribute log-only metadata before the child is stored. A listener failure rejects the fork.
+ * @mode parallel
+ * @param fork - full source data, inclusive cut, child identity and metadata writer.
+ */
+'session-data/fork'(fork: SessionDataFork): void | Promise<void>
+```
+
+Source: [`packages/core/session-data/src/data.ts`](../../packages/core/session-data/src/data.ts)
 
 <a id="timeline-events"></a>
 
