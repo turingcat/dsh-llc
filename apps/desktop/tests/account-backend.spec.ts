@@ -45,6 +45,10 @@ it('submits the password login through the configured namespace and validates th
   for (const request of requests) {
     expect(request).toMatchObject({ namespace: 'heybuddy', method: 'signIn', args: { loginName: 'user1' } })
   }
+  outcome = { ok: false, message: 'Enter code', requiresCode: 'true' }
+  await expect(backend.signIn('user1', 'pass')).rejects.toThrow('invalid sign-in result')
+  outcome = { ok: true, provisioned: true, requiresCode: true }
+  await expect(backend.signIn('user1', 'pass')).rejects.toThrow('invalid sign-in result')
   outcome = 'not-a-result'
   await expect(backend.signIn('user1', 'pass')).rejects.toThrow('invalid sign-in result')
   outcome = { ok: 'yes' }

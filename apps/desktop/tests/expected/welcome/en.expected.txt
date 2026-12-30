@@ -4,5 +4,4 @@ Sign in to HeyBuddy
 Sign in with your username and password
 Login name [text]
 Password [password]
-Two-factor code (if enabled) [text]
 Sign in [disabled]

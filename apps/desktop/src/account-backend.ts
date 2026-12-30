@@ -1,6 +1,6 @@
 /** Decode a sign-in submission outcome carried over the gateway.
  * @param value - wire value.
- * @returns success, or the refusal message. */
+ * @returns success, or the refusal message and optional code challenge. */
 function signInResult(value: unknown): WelcomeSignInResult {
   if (typeof value !== 'object' || value === null || !('ok' in value)) {
     throw new Error('desktop account: invalid sign-in result')
@@ -8,6 +8,11 @@ function signInResult(value: unknown): WelcomeSignInResult {
   const ok: unknown = Reflect.get(value, 'ok')
   const provisioned: unknown = Reflect.get(value, 'provisioned')
   const message: unknown = Reflect.get(value, 'message')
+  const requiresCode: unknown = Reflect.get(value, 'requiresCode')
+  if (requiresCode === true && ok === false && typeof message === 'string') {
+    return { ok, message, requiresCode }
+  }
+  if (requiresCode !== undefined) throw new Error('desktop account: invalid sign-in result')
   if (ok === true && typeof provisioned === 'boolean') return { ok: true, provisioned }
   if (ok === false && (message === undefined || typeof message === 'string')) {
     return { ok: false, message: message === undefined ? '' : message }

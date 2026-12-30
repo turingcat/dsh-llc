@@ -225,15 +225,15 @@ Desktop opens Welcome when the Host reports a signed-out account and the applica
 
 Repeated launches and `dsh://open` keep the workspace hidden until the startup credential check or a welcome action permits entry. Entering from Welcome places keyboard focus on the document without selecting a sidebar control; Tab navigation remains available.
 
-Each submission sends the trimmed login name and the original password once to the configured account provider through the local Host. Both fields accept up to 512 characters. The two-factor code is optional and accepts up to 64 characters. Desktop trims the code and omits it when blank, preserving the two-argument `signIn` call.
+Each submission sends the trimmed login name and the original password once to the configured account provider through the local Host. Both fields accept up to 512 characters. Welcome starts with the two-argument `signIn` call. Only a refusal with `requiresCode: true` reveals a required two-factor code field. Welcome trims the code before submission and accepts up to 64 characters.
 
 The welcome window reads the shared `locale.preference` before it appears. An explicit supported language choice wins; otherwise Desktop picks the first supported OS language and falls back to English. The main UI reads the same preference and OS language order through its isolated preload before mounting. Language changes in Settings update the shell’s current dictionary and menu; automatic selection writes no preference. The welcome window has no language selector.
 
-The provider chooses the authentication method. Welcome clears the submitted code and displays challenges and refusals beside the form. A blank message shows a localized retry prompt. Once the fields are enabled again, focus returns to the password field, or to the code field if it had focus or a code was submitted. Users can correct the fields and submit again. Desktop enters the workspace when the account stream reports a stored credential.
+Welcome clears each submitted code. If the provider renews the challenge after a wrong or expired code, focus returns to the code field. Editing either credential or reopening Welcome clears the challenge. Other refusals focus the password field. A blank message shows a localized retry prompt. Desktop enters the workspace when the account stream reports a stored credential.
 
 ### Welcome window appearance
 
-The 600 × 700 welcome window uses a light background, native window controls and a draggable title area. The local React page uses an isolated preload to submit the form. The sign-in button stays disabled while either required field is empty. All fields and the button stay disabled during submission and after success until the window closes.
+The 600 × 700 welcome window uses a light background, native window controls and a draggable title area. The local React page uses an isolated preload to submit the form. The sign-in button stays disabled while any required field is empty. All fields and the button stay disabled during submission and after success until the window closes.
 
 <a id="package"></a>
 

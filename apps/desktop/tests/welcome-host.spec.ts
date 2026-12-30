@@ -113,10 +113,10 @@ describe('desktop welcome Web operations', () => {
     host.send.mockClear()
     host.send.mockImplementationOnce(async (_input, init) => {
       const { rpcId } = JSON.parse(init!.body as string) as { rpcId: string }
-      const value = { ok: false, message: 'Verification required', token: 'private' }
+      const value = { ok: false, message: 'Verification required', requiresCode: true, token: 'private' }
       return Response.json({ type: 'server-response', rpcId, result: { ok: true, value } })
     })
-    await expect(backend.account.signIn('user', ' pass ')).resolves.toEqual({ ok: false, message: 'Verification required' })
+    await expect(backend.account.signIn('user', ' pass ')).resolves.toEqual({ ok: false, message: 'Verification required', requiresCode: true })
     expect(host.send).toHaveBeenCalledOnce()
     await expect(backend.account.signIn('user', ' pass ', ' 012345 ')).resolves.toEqual({ ok: true, provisioned: true })
     expect(host.send).toHaveBeenCalledTimes(2)
