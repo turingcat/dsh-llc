@@ -39,7 +39,11 @@ const loadedSkills = [
   { name: 'office', bytes: 1317 },
 ]
 
-it('uses the private readiness Cookie for every packaged runtime HTTP probe', async () => {
+it.each([
+  [200, 'desktop-installed-smoke-plugin@1.0.0', true],
+  [200, 'desktop-installed-smoke-plugin@0.9.0', false],
+  [404, 'desktop-installed-smoke-plugin@1.0.0', false],
+] as const)('checks the installed route with the readiness Cookie (HTTP %i, %s)', async (status, body, active) => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-smoke-auth-'))
   const ctx = new Context()
   onTestFinished(async () => {
@@ -73,7 +77,7 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
       if (path === '/') response.end('<html>packaged fixture</html>')
       else if (path === '/desktop-smoke') response.end('plugin route ready')
       else if (path === '/desktop-smoke-install') response.end(JSON.stringify({ application: 'applied' }))
-      else if (path === '/desktop-smoke-installed') response.end('installed plugin ready')
+      else if (path === '/desktop-smoke-installed') response.writeHead(status).end(body)
       else if (path === '/desktop-smoke-skills') response.end(JSON.stringify(loadedSkills))
       else if (path?.startsWith('/desktop-smoke-office/')) response.end('%PDF-1.7\nfixture\n%%EOF')
       else if (path?.startsWith('/desktop-smoke-office-operations/')) response.end(JSON.stringify({
@@ -93,18 +97,31 @@ it('uses the private readiness Cookie for every packaged runtime HTTP probe', as
       const home = options.cwd
       smokeHome = home
       const installed = join(home, 'profiles', 'desktop', 'node_modules', 'desktop-installed-smoke-plugin')
-      if (args.includes('add')) cpSync(join(home, 'desktop-installed-smoke-plugin'), installed, { recursive: true })
-      else {
+      if (args.includes('add')) {
+        const source = args[args.indexOf('add') + 1]!.slice('file:'.length)
+        cpSync(source, join(dirname(installed), basename(source)), { recursive: true })
+      } else {
         if (!args.includes('remove') || !isAbsolute(home) || dirname(home) !== resolve(tmpdir())
           || !basename(home).startsWith('dsh-desktop-smoke-')) throw new Error('unexpected package-manager fixture operation')
-        expect(readFileSync(join(installed, 'index.js'), 'utf8')).toContain('installed plugin ready')
+        expect(readFileSync(join(installed, 'index.js'), 'utf8')).toContain('/desktop-smoke-installed')
         rmSync(installed, { recursive: true })
       }
     }
     return { stdout: '', stderr: '' }
   })
   vi.spyOn(console, 'log').mockImplementation(() => {})
-  await smokeDesktopRuntime(join(root, 'payload'), process.execPath, runtime, {}, resources)
+  const smoke = smokeDesktopRuntime(join(root, 'payload'), process.execPath, runtime, {}, resources)
+  if (!active) {
+    await expect(smoke).rejects.toThrow('bundled pnpm plugin installation failed')
+    expect(requests.at(-1)?.path).toBe('/desktop-smoke-installed')
+    expect(boundary.stop).toHaveBeenCalledOnce()
+    expect(existsSync(smokeHome!)).toBe(false)
+    return
+  }
+  await smoke
+  expect(boundary.run).toHaveBeenLastCalledWith(process.execPath, expect.arrayContaining([
+    'add', `file:${join(smokeHome!, 'desktop-runtime-smoke-plugin')}`, '--offline', '--ignore-scripts',
+  ]), expect.objectContaining({ cwd: smokeHome }))
   expect(requests.map(request => request.path)).toEqual([
     '/', '/desktop-smoke', '/desktop-smoke-install', '/desktop-smoke-installed', '/desktop-smoke-skills',
     '/desktop-smoke-office/docx', '/desktop-smoke-office/xlsx', '/desktop-smoke-office/pptx',
@@ -139,6 +156,8 @@ describe('bundled pnpm smoke installation', () => {
   })
 
   it.each([
+    ['pending module replacement', { stage: 'enable', application: 'restart-required', changed: true,
+      enabled: true, restartReason: 'module-comparison', packageResult: { exitCode: 0 } }, 'win32'],
     ['non-Windows', failed, 'linux'],
     ['partial changes', { ...failed, changed: true }, 'win32'],
     ['timeout', { ...failed, packageResult: { ...run, timedOut: true } }, 'win32'],
