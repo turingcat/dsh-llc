@@ -1,6 +1,6 @@
 /** Boot the materialized target runtime without access to a user's Harness profile. */
 
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -166,15 +166,18 @@ export async function smokeDesktopRuntime(
     const plugin = join(home, pluginName)
     mkdirSync(plugin, { recursive: true })
     const installedName = 'desktop-installed-smoke-plugin'
+    const installedVersion = '1.0.0'
     const installedPlugin = join(home, installedName)
     mkdirSync(installedPlugin)
     writeFileSync(join(installedPlugin, 'package.json'), JSON.stringify({
-      name: installedName, version: '1.0.0', type: 'module', exports: './index.js', dsh: { bundle: { patch: './bundle.yml' } },
+      name: installedName, version: installedVersion, type: 'module', exports: './index.js', dsh: { bundle: { patch: './bundle.yml' } },
     }))
     writeFileSync(join(installedPlugin, 'index.js'), `
+import { readFileSync } from 'node:fs'
+const { name, version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-installed',
-    handler(_request, response) { response.end('installed plugin ready') } }))
+    handler(_request, response) { response.end(name + '@' + version) } }))
 }
 `)
     writeFileSync(join(installedPlugin, 'bundle.yml'), `- insert:\n    - id: ${installedName}\n      name: ${installedName}\n      inject: [webServer]\n`)
@@ -279,14 +282,8 @@ export function apply(ctx) {
 }
 `)
     writeFileSync(join(plugin, 'bundle.yml'), '- insert:\n    - id: desktop-runtime-smoke-plugin\n      name: desktop-runtime-smoke-plugin\n      inject: [webServer, officeKit, pluginManager, skills]\n')
-    cpSync(plugin, join(profile, 'node_modules', pluginName), { recursive: true })
-    const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8')) as {
-      dependencies?: Record<string, string>
-      dsh: { profile: { bundles: string[] } }
-    }
-    manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
-    manifest.dsh.profile.bundles.push(pluginName)
-    writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
+    // Let pnpm own the running fixture so the next install does not replace a manually copied module.
+    await runCli(['add', `file:${plugin}`, '--offline', '--ignore-scripts'])
     writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
@@ -307,7 +304,7 @@ export function apply(ctx) {
       headers: { cookie }, timeoutMs: 120_000,
     }), profile)
     const installed = await request('installed', new URL('/desktop-smoke-installed', ready.url), { headers: { cookie }, timeoutMs: 30_000 })
-    if (!installed.ok || await installed.text() !== 'installed plugin ready') {
+    if (!installed.ok || await installed.text() !== `${installedName}@${installedVersion}`) {
       throw new Error(`desktop runtime: bundled pnpm plugin installation failed: ${installationResult}`)
     }
     const skills = await request('skills', new URL('/desktop-smoke-skills', ready.url), { headers: { cookie }, timeoutMs: 120_000 })
