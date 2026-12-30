@@ -4,5 +4,4 @@ HeyBuddy
 请使用账号密码登录
 登录名 [text]
 密码 [password]
-双重验证码（如已启用） [text]
 登录 [disabled]

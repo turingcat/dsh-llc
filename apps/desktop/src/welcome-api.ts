@@ -22,7 +22,7 @@ export const WELCOME_IPC = {
  * surfaces an incomplete provisioning with its automatic retry. */
 export type WelcomeSignInResult =
   | { readonly ok: true; readonly provisioned: boolean }
-  | { readonly ok: false; readonly message: string }
+  | { readonly ok: false; readonly message: string; readonly requiresCode?: true }
 
 /**
  * One-time notification retained by the main process until Welcome receives it:

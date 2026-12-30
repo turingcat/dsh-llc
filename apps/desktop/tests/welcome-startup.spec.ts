@@ -232,7 +232,7 @@ it('starts the Host for welcome onboarding and opens the workspace on sign-in wi
   state.accountSignIn.mockResolvedValueOnce({ ok: false, message: '密码错误' })
   await expect(state.operations!.signIn('user1', 'wrong')).resolves.toEqual({ ok: false, message: '密码错误' })
   expect(state.accountSignIn).toHaveBeenCalledExactlyOnceWith('user1', 'wrong')
-  const challenge = { ok: false, message: '请填写双重验证码' } as const
+  const challenge = { ok: false, message: '请填写双重验证码', requiresCode: true } as const
   state.accountSignIn.mockResolvedValueOnce(challenge)
   await expect(state.operations!.signIn('user1', 'pass')).resolves.toEqual(challenge)
   expect(state.accountSignIn).toHaveBeenCalledTimes(2)
