@@ -11,6 +11,8 @@ it('keeps startup suspensions distinct from transient save failures', () => {
   expect(configurationFailure(json)).toBe('format')
   expect(configurationFailure(structure)).toBe('format')
   expect(configurationFailure(channel)).toBe('channel')
+  const gateway = new DesktopSettingsFileError({ kind: 'invalid', reason: 'field', field: 'gatewayChannel' }, '/settings.json')
+  expect(configurationFailure(gateway)).toBe('channel')
   expect(configurationFailure(popup)).toBe('format')
   expect(configurationFailure(new DesktopSettingsFileError({ kind: 'read' }, '/settings.json'))).toBe('read')
   expect(channelSaveFailure(json)).toBe('format')

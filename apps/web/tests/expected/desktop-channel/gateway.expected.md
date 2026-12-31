@@ -1,0 +1,4 @@
+- group "Update channel":
+  - text: Update channel Use Stable for daily work or Test for early access. Switching checks for updates immediately.
+  - status: Version 1.2.0-rc.9 is older. Your current version will stay installed until a newer release is available.
+  - button "Update channel": Test

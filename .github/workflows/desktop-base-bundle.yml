@@ -12,13 +12,13 @@ on:
         default: ''
         type: string
       targets:
-        description: Target set to build (all, core, or comma-separated subset of win7-ia32,win7-x64,win-x64,kylin-x64,kylin-arm64)
+        description: Target set (all, core, or comma-separated win7-ia32,win7-x64,win-x64,kylin-x64,kylin-arm64,mac-arm64). Releases require all.
         required: false
         default: 'all'
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.value }}
+      mac: ${{ steps.matrix.outputs.mac }}
       win_matrix: ${{ steps.matrix.outputs.win }}
       kylin_matrix: ${{ steps.matrix.outputs.kylin }}
     steps:
@@ -65,23 +66,28 @@ jobs:
         shell: bash
         env:
           RAW_TARGETS: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || 'all' }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           node - <<'JS' >> "$GITHUB_OUTPUT"
           const raw = (process.env.RAW_TARGETS || 'all').trim()
+          if (process.env.RELEASE_TAG && raw && raw !== 'all') throw new Error('Publishing requires all six targets')
           const allWin = ['win7-ia32', 'win7-x64', 'win-x64']
           const allKylin = [
             { target: 'kylin-x64', runner: 'ubuntu-latest' },
             { target: 'kylin-arm64', runner: 'ubuntu-24.04-arm' },
           ]
           let win = []
+          let mac = false
           let kylin = []
           if (raw === '' || raw === 'all') {
             win = allWin
+            mac = true
             kylin = allKylin
           } else if (raw !== 'core') {
             const requested = raw.split(',').map(item => item.trim()).filter(Boolean)
-            const known = new Set([...allWin, ...allKylin.map(entry => entry.target)])
+            const known = new Set(['mac-arm64', ...allWin, ...allKylin.map(entry => entry.target)])
+            mac = requested.includes('mac-arm64')
             for (const target of requested) {
               if (!known.has(target)) {
                 throw new Error(`Unsupported target in inputs.targets: ${target}`)
@@ -92,6 +98,7 @@ jobs:
           }
           console.log(`win=${JSON.stringify(win)}`)
           console.log(`kylin=${JSON.stringify(kylin)}`)
+          console.log('mac=' + mac)
           JS
 
       - name: Build and export Desktop core base bundle
@@ -238,14 +245,50 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  export-mac-base:
+    name: Export macOS ARM64 base
+    needs: [export-core-base]
+    if: needs.export-core-base.outputs.mac == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: dsh-desktop-base-core
+          path: dist
+      - name: Export macOS target from the shared core
+        run: >-
+          pnpm run export:desktop:base -- --target mac-arm64
+          --core-bundle "dist/dsh-desktop-base-${{ needs.export-core-base.outputs.version }}.tar.gz"
+          --out "dist/dsh-desktop-base-${{ needs.export-core-base.outputs.version }}-mac-arm64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-desktop-base-mac-arm64
+          path: dist/dsh-desktop-base-*-mac-arm64.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
+
   publish-release:
     name: Publish Desktop base bundle GitHub Release
-    needs: [export-core-base, export-windows-base, export-kylin-base]
+    permissions:
+      contents: write
+    needs: [export-core-base, export-windows-base, export-kylin-base, export-mac-base]
     if: >-
       always()
       && needs.export-core-base.result == 'success'
-      && (needs.export-windows-base.result == 'success' || needs.export-windows-base.result == 'skipped')
-      && (needs.export-kylin-base.result == 'success' || needs.export-kylin-base.result == 'skipped')
+      && needs.export-windows-base.result == 'success'
+      && needs.export-kylin-base.result == 'success'
+      && needs.export-mac-base.result == 'success'
       && (startsWith(github.ref, 'refs/tags/base-v') || inputs.release_tag != '')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -269,14 +312,20 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           assets=(dist/dsh-desktop-base-*.tar.gz dist/dsh-desktop-base-*.tar.gz.sha256)
-          if [ "${#assets[@]}" -eq 0 ]; then
-            echo "::error::No base bundle assets found in dist/"
+          for suffix in '' -win-x64 -win7-ia32 -win7-x64 -kylin-x64 -kylin-arm64 -mac-arm64; do
+            archive="dist/dsh-desktop-base-$PACKAGE_VERSION$suffix.tar.gz"
+            test -s "$archive"
+            test -s "$archive.sha256"
+          done
+          if [ "${#assets[@]}" -ne 14 ]; then
+            echo "::error::Expected core and six targets with one checksum each"
             exit 1
           fi
           ls -lh "${assets[@]}"
           (cd dist && sha256sum -c dsh-desktop-base-*.tar.gz.sha256)
           if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GH_REPO" --clobber
+            echo "::error::Base release already exists. Use a new release tag."
+            exit 1
           else
             prerelease_args=()
             if [ "${GITHUB_REF:-}" != "refs/heads/main" ] && [[ "${GITHUB_REF:-}" != refs/tags/* ]]; then

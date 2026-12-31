@@ -188,6 +188,9 @@ describe('Desktop base bundle', () => {
       })).toThrow(/electron-executable\.path/u)
       rmSync(pointerPath)
 
+      const installerUi = join(root, 'src-installer-ui')
+      mkdirSync(installerUi)
+      writeFileSync(join(installerUi, 'window-frame.dll'), 'fixture-installer')
       const bundleDir = join(root, 'target-bundle-dir')
       const manifest = createDesktopBaseBundleDirectory({
         ...base,
@@ -195,6 +198,7 @@ describe('Desktop base bundle', () => {
         electronArchive,
         runtime,
         win7Overlay,
+        installerUi,
       }, bundleDir, {
         version: '0.2.0-rc.2',
         target: 'kylin-x64',
@@ -210,6 +214,7 @@ describe('Desktop base bundle', () => {
       expect(manifest.electronVersion).toBe('44.12.2')
       expect(manifest.nodeVersion).toBe('24.23.0')
       expect(manifest.files.some(file => file.path === 'electron/electron.zip')).toBe(true)
+      expect(manifest.files.some(file => file.path === 'desktop-lib/installer-ui/window-frame.dll')).toBe(true)
       expect(manifest.files.some(file => file.path === 'packed/overrides/node-pty-1.1.0-win7-ia32.tgz')).toBe(true)
       expect(manifest.files.some(file => file.path === 'win7-overlay/manifest.json')).toBe(true)
       expect(manifest.files.some(file => file.path === 'win7-overlay/files/dshw7.dll')).toBe(true)

@@ -1,10 +1,10 @@
 /** Sign Windows runtime code before executing it, retaining vendor signatures and fail-stop hardware protection. */
 import { X509Certificate } from 'node:crypto'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createWindowsTokenSigner } from './windows-sign.mjs'
 import { inspectWindowsRuntimeSignature, signWindowsCode, type WindowsCodeSigningOptions } from './windows-runtime-signature.mjs'
-import { createCachedSigner, signatureCacheIdentity } from './windows-signature-cache.mjs'
+import { createCachedSigner, windowsSigningPolicyIdentity } from './windows-signature-cache.mjs'
 import { resolveWindowsPackageSettings } from './windows-package-settings.mjs'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
 import { withWindowsSigningStage } from './windows-signing-stage.mjs'
@@ -70,11 +70,7 @@ async function main(): Promise<void> {
       const paths = resolveDesktopTargetBuildPaths()
       const sign = createWindowsTokenSigner({ certificateFile, signTool: process.env.DSH_DESKTOP_WINDOWS_SIGNTOOL,
         keyContainer: process.env.DSH_DESKTOP_WINDOWS_KEY_CONTAINER, tokenPin: process.env.DSH_DESKTOP_WINDOWS_TOKEN_PIN })
-      const identity = await signatureCacheIdentity([
-        await realpath(certificateFile), await realpath(process.env.DSH_DESKTOP_WINDOWS_SIGNTOOL!),
-        join(import.meta.dirname, 'windows-sign.cmd'), join(import.meta.dirname, 'windows-sign.mjs'),
-        join(import.meta.dirname, 'windows-timestamp.mjs'),
-      ])
+      const identity = await windowsSigningPolicyIdentity(certificateFile, process.env.DSH_DESKTOP_WINDOWS_SIGNTOOL!)
       const cacheRoot = resolveWindowsSignatureCacheDirectory(process.env)
       await prepareWindowsSignatureCacheDirectory(cacheRoot)
       const cachedSign = createCachedSigner({ root: cacheRoot, identity, thumbprint,

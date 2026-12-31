@@ -1,10 +1,56 @@
 /** Synchronize baked client version literals when assembling a downstream build version over a prebuilt base bundle. */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import ts from 'typescript'
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+function versionLiterals(source: ts.SourceFile, base: string): ts.StringLiteralLike[] {
+  const functions: ts.FunctionDeclaration[] = []
+  function collect(node: ts.Node): void {
+    if (ts.isFunctionDeclaration(node)) functions.push(node)
+    ts.forEachChild(node, collect)
+  }
+  collect(source)
+  const resolvers = functions.filter(fn => fn.name?.text === 'resolveCurrentVersion')
+  const literals: ts.StringLiteralLike[] = []
+  function record(node: ts.Node | undefined): void {
+    if (node && ts.isStringLiteralLike(node) && node.text === base) literals.push(node)
+  }
+  if (resolvers.length > 0) {
+    for (const statement of resolvers[0]?.body?.statements ?? []) {
+      if (ts.isReturnStatement(statement)) record(statement.expression)
+    }
+    if (resolvers.length !== 1 || literals.length !== 1) {
+      throw new Error('desktop package: expected exactly one resolveCurrentVersion fallback for ' + base)
+    }
+    return literals
+  }
+
+  // Legacy clients embed the two presentation literals directly in the components.
+  for (const name of ['AboutDialog', 'CurrentVersionRow']) {
+    const components = functions.filter(fn => fn.name?.text === name)
+    const before = literals.length
+    function visit(node: ts.Node): void {
+      if (name === 'AboutDialog' && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'version') {
+        record(node.initializer)
+      }
+      if (name === 'CurrentVersionRow' && ts.isCallExpression(node)) {
+        const [key, values] = node.arguments
+        if (key && ts.isStringLiteralLike(key) && key.text === 'general.currentVersion' && values && ts.isObjectLiteralExpression(values)) {
+          for (const prop of values.properties) {
+            if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'version') record(prop.initializer)
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    const body = components[0]?.body
+    if (body) visit(body)
+    if (components.length !== 1 || literals.length !== before + 1) {
+      throw new Error('desktop package: expected exactly one ' + name + ' version for ' + base)
+    }
+  }
+  return literals
 }
 
 /**
@@ -28,9 +74,8 @@ export function syncPrebuiltSettingsClientVersion(
 ): boolean {
   const normalizedBase = baseVersion.trim()
   const normalizedBuild = buildVersion.trim()
-  if (normalizedBase === '' || normalizedBuild === '' || normalizedBase === normalizedBuild) {
-    return false
-  }
+  if (normalizedBase === '' || normalizedBuild === '') throw new Error('desktop package: missing client version')
+  if (normalizedBase === normalizedBuild) return false
 
   const clientBundlePath = join(
     dshOutputRoot,
@@ -40,31 +85,14 @@ export function syncPrebuiltSettingsClientVersion(
     'lib',
     'client.js',
   )
-  if (!existsSync(clientBundlePath)) return false
 
   const original = readFileSync(clientBundlePath, 'utf8')
-  const baseLiteral = JSON.stringify(normalizedBase)
-  const buildLiteral = JSON.stringify(normalizedBuild)
-  const escapedBaseLiteral = escapeRegex(baseLiteral)
-
+  const source = ts.createSourceFile(clientBundlePath, original, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  const literals = versionLiterals(source, normalizedBase)
   let updated = original
-  // Older prebuilt bundles: AboutDialog (`const version = "<base>";`)
-  updated = updated.replace(
-    new RegExp(`(const\\s+version\\s*=\\s*)${escapedBaseLiteral}(\\s*;)`, 'gu'),
-    `$1${buildLiteral}$2`,
-  )
-  // Older prebuilt bundles: CurrentVersionRow (`t("general.currentVersion", { version: "<base>" })`)
-  updated = updated.replace(
-    new RegExp(`(t\\(\\s*["']general\\.currentVersion["']\\s*,\\s*\\{\\s*version\\s*:\\s*)${escapedBaseLiteral}(\\s*\\}\\s*\\))`, 'gu'),
-    `$1${buildLiteral}$2`,
-  )
-  // Newer bundles: resolveCurrentVersion() fallback literal (`return "<base>";`)
-  updated = updated.replace(
-    new RegExp(`(function\\s+resolveCurrentVersion\\s*\\(\\s*\\)\\s*\\{[\\s\\S]*?return\\s+)${escapedBaseLiteral}(\\s*;\\s*\\})`, 'u'),
-    `$1${buildLiteral}$2`,
-  )
-
-  if (updated === original) return false
+  for (const literal of literals.sort((a, b) => b.pos - a.pos)) {
+    updated = updated.slice(0, literal.getStart(source) + 1) + normalizedBuild + updated.slice(literal.end - 1)
+  }
   writeFileSync(clientBundlePath, updated, 'utf8')
   return true
 }

@@ -14,10 +14,13 @@
 
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir, open, rename, unlink } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { mkdir, open, rename, rm, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { app, shell } from 'electron'
-import { gt } from 'semver'
+import { gt, lt } from 'semver'
+import { gatewayReleaseChannel, type GatewayReleaseChannel } from './update-channel.ts'
 import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import {
@@ -165,6 +168,9 @@ export interface GatewayDesktopRelease {
   readonly version: string
   readonly downloadUrl: string
   readonly filename: string
+  readonly size: number
+  readonly sha256: string
+  readonly updateAvailable: boolean
   readonly releaseNotes?: DesktopUpdateReleaseNotesFeed
 }
 
@@ -177,6 +183,8 @@ function gatewayCandidateIdentity(release: GatewayDesktopRelease): string {
   const payload = {
     version: release.version,
     downloadUrl: release.downloadUrl,
+    size: release.size,
+    sha256: release.sha256,
     releaseNotes: release.releaseNotes === undefined
       ? null
       : {
@@ -201,12 +209,14 @@ function gatewayCandidateIdentity(release: GatewayDesktopRelease): string {
  * 一致的合法 SemVer 版本。
  * @param body - 解码后的 JSON 响应体。
  * @param channel - 桌面分发通道，缺省 `win-x64`。
+ * @param feed - Requested release channel, checked against the response and installer path.
  * @returns 已发布的更新，或 `undefined` 表示当前通道暂无可用更新。
  * @throws Error 当站点拒绝请求、结构非法或版本/文件名不满足契约。
  */
 export function parseGatewayDesktopRelease(
   body: unknown,
   channel: GatewayUpdateChannel = 'win-x64',
+  feed: GatewayReleaseChannel = 'stable',
 ): GatewayDesktopRelease | undefined {
   if (!isRecord(body)) throw new Error('gateway update: release response is not an object')
   if (body.success === false) throw new Error('gateway update: release request was refused')
@@ -263,12 +273,34 @@ export function parseGatewayDesktopRelease(
     throw new Error('gateway update: installer filename version does not match release version')
   }
 
-  const releaseNotes = parseGatewayReleaseNotesFeed(data.release_notes)
+  if (data.channel !== feed || gatewayReleaseChannel(normalizedReleaseVersion) !== feed) {
+    throw new Error('gateway update: release channel mismatch')
+  }
+  const directory = feed === 'test' ? 'rc' : 'stable'
+  if (!url.pathname.endsWith(`/${directory}/releases/${normalizedReleaseVersion}/${segment}`)
+    || matchedFile.filename !== basename || url.hash || url.protocol !== 'https:') {
+    throw new Error('gateway update: unexpected release path or installer filename')
+  }
+  const { sha256, size } = matchedFile
+  if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/iu.test(sha256)
+    || typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) {
+    throw new Error('gateway update: missing or invalid installer size or SHA-256')
+  }
+  const rawNotes = data.release_notes
+  const notes = isRecord(rawNotes) && rawNotes.channel !== undefined && rawNotes.channel !== feed
+    ? undefined : parseGatewayReleaseNotesFeed(rawNotes)
+  const releaseNotes = notes === undefined ? undefined : {
+    ...notes,
+    releases: notes.releases.filter(entry => gatewayReleaseChannel(entry.version) === feed && !gt(entry.version, normalizedReleaseVersion)),
+  }
 
   return {
     version: normalizedReleaseVersion,
     downloadUrl: url.toString(),
     filename: basename,
+    sha256: sha256.toLowerCase(),
+    size,
+    updateAvailable: data.update_available === true,
     ...(releaseNotes === undefined ? {} : { releaseNotes }),
   }
 }
@@ -450,6 +482,8 @@ export interface GatewayUpdateCoordinatorOptions {
   readonly downloadDir: string
   /** Distribution channel selecting `/api/desktop/pre-release` platform entry and filename pattern. */
   readonly channel?: GatewayUpdateChannel | undefined
+  /** Local user selection, independent of the platform above. */
+  readonly feed: GatewayReleaseChannel
   /** Deadline for one release/checksum request and for download inactivity. */
   readonly timeoutMs?: number
   /** Host platform (`win32`, `darwin`, `linux`); defaults to `process.platform`. */
@@ -470,8 +504,9 @@ export interface GatewayUpdateCoordinatorOptions {
  * mirror `DesktopUpdateCoordinator` so `main.ts` can select either source.
  */
 export class GatewayUpdateCoordinator {
-  readonly configurationFailure = undefined
-  readonly selectedChannel = 'nightly' as const
+  private configurationError: 'startup' | 'cleanup' | undefined
+  private feed: GatewayReleaseChannel
+  private switching = false
   private generation = 0
   private current: DesktopUpdateState = { phase: 'idle' }
   private candidate: GatewayDesktopRelease | undefined
@@ -508,6 +543,7 @@ export class GatewayUpdateCoordinator {
     this.timeoutMs = options.timeoutMs ?? GATEWAY_UPDATE_TIMEOUT_MS
     this.platform = options.platform ?? process.platform
     this.origin = options.origin
+    this.feed = options.feed
     this.downloadDir = options.downloadDir
     this.channel = 'channel' in options ? options.channel : 'win-x64'
     this.currentVersion = options.currentVersion ?? (() => app.getVersion())
@@ -525,6 +561,61 @@ export class GatewayUpdateCoordinator {
     this.quit = options.quit ?? (() => { app.quit() })
   }
 
+  /** Runtime release channel independent of the platform target. */
+  get selectedChannel(): GatewayReleaseChannel { return this.feed }
+
+  /** Invalid local selection or a failed retirement of an old installer. */
+  get configurationFailure(): 'startup' | 'cleanup' | undefined { return this.configurationError }
+
+  /**
+   * @param detail - Safe diagnostic for a settings read or uncertain save.
+   * @param reason - Which recovery action the shell should offer.
+   */
+  suspendConfiguration(detail: string, reason: 'startup' | 'cleanup' = 'startup'): void {
+    this.configurationError = reason
+    this.setState({ phase: 'error', failedOperation: 'configuration', message: detail })
+  }
+
+  /**
+   * @param feed - Explicit local choice.
+   * @param persist - Atomic preference write while old confirmations are blocked.
+   * @returns After retiring old work and starting the first check on the selected feed.
+   */
+  async switchChannel(feed: GatewayReleaseChannel, persist: () => Promise<void>): Promise<'applied' | 'unchanged'> {
+    this.assertLive()
+    if (this.switching || this.installOperation !== undefined || this.current.phase === 'installing') {
+      throw new Error('desktop update: selection or installation is in progress')
+    }
+    this.switching = true
+    try {
+      await persist()
+      if (feed === this.feed && this.configurationError === undefined) return 'unchanged'
+      this.generation++
+      this.checkAbort?.abort()
+      this.downloadAbort?.abort()
+      await Promise.allSettled([this.checkOperation, this.downloadOperation])
+      this.assertLive()
+      this.candidate = undefined
+      this.candidateFingerprint = undefined
+      this.downloaded = false
+      this.installerPath = ''
+      try {
+        await rm(this.downloadDir, { recursive: true, force: true })
+      } catch (error) {
+        this.suspendConfiguration('gateway update: could not remove previous installers', 'cleanup')
+        throw error
+      }
+      this.assertLive()
+      this.feed = feed
+      this.configurationError = undefined
+    } finally {
+      this.switching = false
+    }
+    this.setState({ phase: 'checking' })
+    void this.check().catch((error: unknown) => { console.error(error) })
+    return 'applied'
+  }
+
   /** Latest observable state; the installer path remains main-process-owned. */
   get state(): DesktopUpdateState { return this.current }
 
@@ -540,6 +631,7 @@ export class GatewayUpdateCoordinator {
    */
   async check(manual = false): Promise<DesktopUpdateState> {
     this.assertLive()
+    if (this.switching || this.configurationError !== undefined) return this.current
     if (this.downloadOperation !== undefined || this.installOperation !== undefined || this.downloaded) return this.current
     if (!manual && this.current.phase === 'error' && this.current.failedOperation === 'download') return this.current
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
@@ -556,12 +648,12 @@ export class GatewayUpdateCoordinator {
    */
   async download(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
-    if (revision !== this.generation) throw new Error('desktop update: download confirmation is stale')
+    if (this.switching || this.configurationError !== undefined || revision !== this.generation) throw new Error('desktop update: download confirmation is stale')
     if (this.downloaded || this.installOperation !== undefined) return this.current
     this.downloadOperation ??= Promise.resolve().then(async () => {
       await this.checkOperation
       this.assertLive()
-      if (revision !== this.generation) throw new Error('desktop update: download confirmation is stale')
+      if (this.switching || this.configurationError !== undefined || revision !== this.generation) throw new Error('desktop update: download confirmation is stale')
       if (this.candidate === undefined) throw new Error('desktop update: no checked update is available')
       if (version !== this.candidate.version) throw new Error('desktop update: download confirmation is stale')
       return await this.doDownload(this.candidate)
@@ -577,24 +669,47 @@ export class GatewayUpdateCoordinator {
    */
   async install(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
-    if (revision !== this.generation || !this.downloaded || this.downloadOperation !== undefined
+    if (this.switching || this.configurationError !== undefined || revision !== this.generation
+      || !this.downloaded || this.downloadOperation !== undefined
       || this.candidate === undefined || version !== this.candidate.version) {
       throw new Error('desktop update: confirmed target is not ready')
     }
+    const release = this.candidate
     this.installOperation ??= Promise.resolve().then(async () => {
       this.setState({ phase: 'installing', version, ...this.releaseNotesField() })
       try {
+        await this.verifyInstaller(release)
         if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version, ...this.releaseNotesField() })
         this.assertLive()
+        // The file can change while the confirmation is open or the Host is stopping.
+        await this.verifyInstaller(release)
         await this.launchInstaller(this.installerPath)
         this.assertLive()
         this.quit()
         return this.current
       } catch (error) {
-        return this.setState(this.failure(error, 'install'))
+        return this.setState(this.failure(error, this.downloaded ? 'install' : 'download'))
       }
     }).finally(() => { this.installOperation = undefined })
     return this.installOperation
+  }
+
+  private async verifyInstaller(release: GatewayDesktopRelease): Promise<void> {
+    try {
+      const hash = createHash('sha256')
+      await pipeline(createReadStream(this.installerPath), hash)
+      if (hash.digest('hex') !== release.sha256 || !gt(release.version, this.currentVersion())) {
+        throw new Error('gateway update: installer or installed version changed')
+      }
+    } catch (error) {
+      this.downloaded = false
+      this.generation++
+      const retired = this.installerPath
+      this.installerPath = ''
+      await rm(retired, { force: true })
+      throw error
+    }
+    this.assertLive()
   }
 
   /** Prevent pending network operations from publishing into closed UI. */
@@ -646,29 +761,39 @@ export class GatewayUpdateCoordinator {
       const abortRace = createAbortRace(controller.signal)
       cleanupRace = abortRace.cleanup
       this.checkAbort = controller
+      const installed = this.currentVersion()
+      const url = new URL('/api/desktop/pre-release', this.origin)
+      url.searchParams.set('channel', this.feed)
+      url.searchParams.set('version', installed)
       const request = (async () => {
-        const response = await this.fetchImpl(`${this.origin}/api/desktop/pre-release`, {
+        const response = await this.fetchImpl(url.href, {
           method: 'GET',
           signal: controller.signal,
         })
         if (!response.ok) throw new Error(`gateway update: release request failed (HTTP ${String(response.status)})`)
-        return await response.json() as unknown
+        const value: unknown = await response.json()
+        return value
       })()
       request.catch(() => undefined)
       const body = await Promise.race([request, abortRace.promise])
       this.assertLive()
-      const release = parseGatewayDesktopRelease(body, this.channel)
-      const nextCandidate = release !== undefined && gt(release.version, this.currentVersion()) ? release : undefined
+      if (controller.signal.aborted) return this.current
+      const release = parseGatewayDesktopRelease(body, this.channel, this.feed)
+      const nextCandidate = release?.updateAvailable && gt(release.version, installed) ? release : undefined
       const nextFingerprint = nextCandidate === undefined ? undefined : gatewayCandidateIdentity(nextCandidate)
       if (this.candidateFingerprint !== undefined && this.candidateFingerprint !== nextFingerprint) {
         this.generation += 1
       }
       this.candidate = nextCandidate
       this.candidateFingerprint = nextFingerprint
+      if (release !== undefined && lt(release.version, installed)) {
+        return this.setState({ phase: 'idle', version: release.version })
+      }
       return this.setState(this.candidate === undefined
         ? { phase: 'idle' }
         : { phase: 'available', version: this.candidate.version, ...this.releaseNotesField() })
     } catch (error) {
+      if (this.switching) return this.current
       if (this.candidateFingerprint !== undefined) {
         this.generation += 1
       }
@@ -693,8 +818,12 @@ export class GatewayUpdateCoordinator {
     this.setState({ phase: 'downloading', version: release.version, percent: 0, ...this.releaseNotesField() })
     const controller = new AbortController()
     this.downloadAbort = controller
+    const watchdog = new ChainWatchdog(this.timeoutMs, controller)
+    watchdog.refresh()
     try {
-      const response = await this.fetchImpl(release.downloadUrl, { method: 'GET', signal: controller.signal })
+      const headers = createAbortRace(controller.signal)
+      const request = this.fetchImpl(release.downloadUrl, { method: 'GET', signal: controller.signal, redirect: 'error' })
+      const response = await Promise.race([request, headers.promise]).finally(headers.cleanup)
       if (!response.ok) throw new Error(`gateway update: download request failed (HTTP ${String(response.status)})`)
       if (response.body === null) throw new Error('gateway update: download response has no body')
       const body = response.body
@@ -706,15 +835,17 @@ export class GatewayUpdateCoordinator {
       let received = 0
       // The entry state already announces zero percent; repeated floors stay unpublishable.
       let published = 0
-      const watchdog = new ChainWatchdog(this.timeoutMs, controller)
+      watchdog.refresh()
       // The fetch implementation owns body cancellation; racing the abort keeps
       // this coordinator's deadline effective even when a body ignores the signal.
       const abortRace = createAbortRace(controller.signal)
       const iteration = (async () => {
         for await (const chunk of body) {
+          if (controller.signal.aborted) return
+          if (received + chunk.byteLength > release.size) throw new Error('gateway update: installer exceeds published size')
           watchdog.refresh()
           hash.update(chunk)
-          await handle.write(chunk)
+          await handle.writeFile(chunk)
           received += chunk.byteLength
           if (total !== undefined) {
             const percent = Math.min(100, Math.floor((received / total) * 100))
@@ -734,13 +865,12 @@ export class GatewayUpdateCoordinator {
         abortRace.cleanup()
         await handle.close()
       }
-      if (controller.signal.aborted) {
-        throw abortReasonToError(controller.signal.reason)
-      }
+      controller.signal.throwIfAborted()
       this.assertLive()
       if (total !== undefined && received !== total) {
         throw new Error(`gateway update: download was truncated (${String(received)} of ${String(total)} bytes)`)
       }
+      if (received !== release.size) throw new Error('gateway update: installer size mismatch')
       if (published < 100) {
         this.setState({ phase: 'verifying', version: release.version, ...this.releaseNotesField() })
       }
@@ -749,7 +879,7 @@ export class GatewayUpdateCoordinator {
       const shaFetchRace = createAbortRace(shaAbort.controller.signal)
       try {
         const shaUrl = gatewaySha256Url(release.downloadUrl)
-        const shaFetch = this.fetchImpl(shaUrl, { method: 'GET', signal: shaAbort.controller.signal })
+        const shaFetch = this.fetchImpl(shaUrl, { method: 'GET', signal: shaAbort.controller.signal, redirect: 'error' })
         shaFetch.catch(() => undefined)
         const shaResponse = await Promise.race([shaFetch, shaFetchRace.promise])
         if (!shaResponse.ok) {
@@ -758,7 +888,7 @@ export class GatewayUpdateCoordinator {
         const shaText = await readBoundedText(shaResponse, shaAbort.controller.signal, MAX_SHA256_BYTES)
         const expectedDigest = parseGatewaySha256(shaText, release.filename)
         const actualDigest = hash.digest()
-        if (actualDigest.length !== expectedDigest.length || !timingSafeEqual(actualDigest, expectedDigest)) {
+        if (actualDigest.toString('hex') !== release.sha256 || !timingSafeEqual(actualDigest, expectedDigest)) {
           throw new Error(`gateway update: checksum mismatch for ${release.filename}`)
         }
       } finally {
@@ -766,11 +896,10 @@ export class GatewayUpdateCoordinator {
         shaAbort.cleanup()
       }
 
-      if (controller.signal.aborted) {
-        throw abortReasonToError(controller.signal.reason)
-      }
+      controller.signal.throwIfAborted()
       this.assertLive()
       await rename(partPath, finalPath)
+      if (controller.signal.aborted) return { phase: 'idle' }
       this.installerPath = finalPath
       this.downloaded = true
       return this.setState({ phase: 'ready', version: release.version, ...this.releaseNotesField() })
@@ -782,8 +911,10 @@ export class GatewayUpdateCoordinator {
         }
       }
       this.downloaded = false
+      if (this.switching) return { phase: 'idle' }
       return this.setState(this.failure(error, 'download'))
     } finally {
+      watchdog.stop()
       this.downloadAbort = undefined
     }
   }

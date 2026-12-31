@@ -36,3 +36,16 @@ export function resolveDesktopBuildVersion(env: NodeJS.ProcessEnv, productVersio
  * @returns The prefix shared by every build version of that product version.
  */
 export function desktopBuildVersionPrefix(productVersion: string): string
+
+/**
+ * Derive native versions before signing. Reserve the last 16-bit Windows
+ * revision for the final build. Apple uses the fc stage for a release candidate.
+ * @param env - File-owned gateway and channel settings.
+ * @param version - Validated application SemVer.
+ * @returns Gateway package identity, absent for the ordinary updater.
+ */
+export function gatewayPackageIdentity(env: NodeJS.ProcessEnv, version: string): {
+  channel: 'stable' | 'test'
+  windows: { buildNumber: string; buildVersion: string }
+  mac: { bundleShortVersion: string; bundleVersion: string }
+} | undefined

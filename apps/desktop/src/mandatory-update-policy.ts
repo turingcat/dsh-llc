@@ -9,7 +9,7 @@ export interface DesktopPolicyIdentity {
   readonly platform: 'win32' | 'darwin' | 'linux'
   readonly bundledDshVersion: string
   readonly arch: 'x64' | 'arm64' | 'ia32'
-  readonly channel?: 'nightly' | 'stable' | 'develop'
+  readonly channel?: 'nightly' | 'stable' | 'develop' | 'test'
 }
 
 /**

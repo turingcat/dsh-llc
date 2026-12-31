@@ -1,16 +1,16 @@
 /** Channel-specific unlock, default, and failure policy over the shared shell settings document. */
 import { appendFileSync } from 'node:fs'
 import { DESKTOP_SETTINGS_VERSION, DesktopSettingsFile, DesktopSettingsFileError } from './settings-file.ts'
-import type { DesktopUpdateChannel } from './update-channel.ts'
+import { gatewayReleaseChannel, type GatewayReleaseChannel, type DesktopUpdateChannel } from './update-channel.ts'
 
 /** Config generation reported on feed metadata requests; 0 denotes missing, unmigrated, or suspended settings. */
 export type DesktopUpdateConfigVersion = '0' | typeof DESKTOP_SETTINGS_VERSION
 
 /** Invalid explicit fields suspend ordinary updates; only an unlocked installation may select nightly. */
-export type DesktopUpdateSettingsResult =
+export type DesktopUpdateSettingsResult<T = DesktopUpdateChannel> =
   | {
     kind: 'ready'
-    channel: DesktopUpdateChannel
+    channel: T
     unlocked: boolean
     configVersion: DesktopUpdateConfigVersion
   }
@@ -48,6 +48,23 @@ export class DesktopUpdateSettings {
   }
 
   /**
+   * Older gateway installations initialized updates.channel even though it was ignored.
+   * @param version - Installed version, available offline before account sign-in.
+   * @param packaged - Release channel embedded at packaging, absent in older versions.
+   * @returns The explicit local preference or the installed package's release family.
+   */
+  async loadGateway(version: string, packaged: unknown): Promise<DesktopUpdateSettingsResult<GatewayReleaseChannel>> {
+    const result = await this.file.read()
+    if (result.kind === 'error') return result
+    const choice = result.kind === 'ready' ? result.fields.gatewayChannel : undefined
+    if (choice?.kind === 'invalid') return { kind: 'error', error: choice.error }
+    const fallback = gatewayReleaseChannel(version)
+    if (packaged !== undefined && packaged !== fallback) throw new Error('desktop update: gateway channel conflicts with package version')
+    const channel = choice?.kind === 'valid' ? choice.value : fallback
+    return { kind: 'ready', channel, unlocked: false, configVersion: result.kind === 'ready' ? '1' : '0' }
+  }
+
+  /**
    * Persist the selected channel and effective nightly unlock state while preserving other fields.
    * @param channel - Validated UI selection.
    * @param unlocked - Effective nightly eligibility, including an explicitly confirmed unlock.
@@ -55,7 +72,19 @@ export class DesktopUpdateSettings {
    * Uncertain writes reject without retry; diagnostics are appended to settings.json.save.jsonl.
    */
   async save(channel: DesktopUpdateChannel, unlocked: boolean): Promise<void> {
-    try { await this.file.saveUpdates({ channel, channelUnlocked: unlocked }) } catch (error) {
+    return this.write({ channel, channelUnlocked: unlocked })
+  }
+
+  /**
+   * @param gatewayChannel - Explicit choice shared by all accounts on this installation.
+   * @returns After the settings write commits.
+   */
+  async saveGateway(gatewayChannel: GatewayReleaseChannel): Promise<void> {
+    return this.write({ gatewayChannel })
+  }
+
+  private async write(fields: Parameters<DesktopSettingsFile['saveUpdates']>[0]): Promise<void> {
+    try { await this.file.saveUpdates(fields) } catch (error) {
       if (!(error instanceof DesktopSettingsFileError) || error.problem.kind !== 'write') throw error
       const entry = {
         time: new Date().toISOString(),

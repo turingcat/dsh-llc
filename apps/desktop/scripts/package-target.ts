@@ -1,7 +1,7 @@
 /** Build one release target with matching Electron and dsh architecture. */
 
 import { spawn } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, globSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, globSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { dirname, join, resolve } from 'node:path'
 import extractZip from 'extract-zip'
@@ -32,6 +32,7 @@ import {
   DESKTOP_BUILD_VERSION_ENV,
   DESKTOP_BUILD_VERSION_SOURCE_ENV,
   DESKTOP_BUILD_VERSION_SOURCE_TAG,
+  gatewayPackageIdentity,
   resolveDesktopBuildVersion,
   validateDesktopBuildVersion,
   validateDesktopTagVersion,
@@ -172,6 +173,12 @@ export function withoutWindowsSigningEnvironment(environment: NodeJS.ProcessEnv)
  */
 export function desktopElectronBuilderEnvironment(environment: NodeJS.ProcessEnv, unsigned: boolean): NodeJS.ProcessEnv {
   const selected: NodeJS.ProcessEnv = { ...environment, DSH_DESKTOP_UNSIGNED: unsigned ? '1' : '0' }
+  if (selected.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN && selected.DSH_DESKTOP_TARGET_PLATFORM === 'linux') {
+    // electron-builder otherwise appends CI job numbers as Debian revisions.
+    for (const name of ['BUILD_NUMBER', 'TRAVIS_BUILD_NUMBER', 'APPVEYOR_BUILD_NUMBER', 'CIRCLE_BUILD_NUM', 'BUILD_BUILDNUMBER', 'CI_PIPELINE_IID']) {
+      delete selected[name]
+    }
+  }
   // The bundled NSIS decoder cannot extract 7-Zip's automatic ARM64-filtered entries.
   if (environment.DSH_DESKTOP_TARGET_PLATFORM === 'win32') selected.ELECTRON_BUILDER_7Z_FILTER = 'BCJ'
   if (!unsigned) return selected
@@ -558,6 +565,7 @@ async function main(): Promise<void> {
   // argument; the environment variable below only carries it to the child processes that build.
   const resolvedVersion = await resolveRequestedBuildVersion(invocation, productVersion, environment)
   const buildVersion = resolvedVersion.version
+  gatewayPackageIdentity(environment, buildVersion)
   environment[DESKTOP_BUILD_VERSION_ENV] = buildVersion
   // 来源标记无条件管理：非 tag 路径必须清掉，否则 shell 残留的 tag 来源
   // 会让子进程对显式指定的版本跳过"扩展产品版本"校验。
@@ -650,6 +658,7 @@ export async function packageTarget(
   }
   const downloadEnv = macOSDownloadEnvironment(targetEnv, mac?.downloadProxy)
   const electronBuilderEnv = desktopElectronBuilderEnvironment(downloadEnv, invocation.unsigned)
+  delete electronBuilderEnv.DSH_DESKTOP_PREBUILT_INSTALLER_UI
   if (!invocation.baseOnly && effectiveEnv[DESKTOP_LOG_UPLOAD_KEY_ENV] !== undefined) {
     electronBuilderEnv[DESKTOP_LOG_UPLOAD_KEY_ENV] = effectiveEnv[DESKTOP_LOG_UPLOAD_KEY_ENV]
   }
@@ -701,6 +710,12 @@ export async function packageTarget(
       runtime: buildPaths.runtime,
       win7Overlay: buildPaths.win7Overlay,
     }, productVersion, target.name)
+    if (target.platform === 'win32' && restored.files.some(file => file.path === 'desktop-lib/installer-ui/window-frame.dll')) {
+      const installer = join(buildPaths.root, 'installer-ui')
+      rmSync(installer, { recursive: true, force: true })
+      cpSync(join(APP_ROOT, 'lib', 'installer-ui'), installer, { recursive: true })
+      electronBuilderEnv.DSH_DESKTOP_PREBUILT_INSTALLER_UI = '1'
+    }
     const restoredWorkspaceDeps = restoreDesktopWorkspaceDependencyOutputs({
       repositoryRoot: REPOSITORY_ROOT,
       appRoot: APP_ROOT,
@@ -834,6 +849,9 @@ export async function packageTarget(
           payload: join(buildPaths.runtime, 'primary-runtime'),
           cache: buildPaths.downloads,
           source: sidecarSource,
+          ...(effectiveEnv.DSH_DESKTOP_UPDATE_CHANNEL && effectiveEnv.DSH_DESKTOP_BUILD_COMMIT ? {
+            shared: { root: join(buildPaths.root, 'shared-sidecar'), commit: effectiveEnv.DSH_DESKTOP_BUILD_COMMIT },
+          } : {}),
         })
       }
     }

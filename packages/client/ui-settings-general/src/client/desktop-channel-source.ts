@@ -63,7 +63,7 @@ export class DesktopChannelSource {
   private async change(channel: DesktopUpdateChannel, unlock: boolean): Promise<void> {
     if (!this.isLive() || this.store.getSnapshot().pending !== undefined) return
     const state = this.store.getSnapshot().state
-    if (state?.channel === channel && state.error === undefined && !state.changing) return
+    if (state?.channel === channel && !state.gateway && state.error === undefined && !state.changing) return
     const revision = this.revision
     const { notice: _notice, ...previous } = this.store.getSnapshot()
     this.store.set({ ...previous, pending: channel })

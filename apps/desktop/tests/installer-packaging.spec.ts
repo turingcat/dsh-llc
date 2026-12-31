@@ -191,3 +191,49 @@ describe('installer preparation preserves application dependencies', () => {
     }
   })
 })
+
+it.each(['win7-ia32', 'win7-x64', 'win-x64', 'kylin-x64', 'kylin-arm64', 'mac-arm64'])(
+  'seals separate RC and stable identities over the same %s inputs before signing', async (target) => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const mac = target === 'mac-arm64'
+    const config = (version: string, channel: string) => createElectronBuilderConfig({
+      DSH_DESKTOP_APP_ID: mac ? 'com.heybuddy.desktop.local' : 'com.example.installer',
+      DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN: 'https://gateway.example.com',
+      DSH_DESKTOP_TARGET: target,
+      DSH_DESKTOP_BUILD_VERSION: version,
+      DSH_DESKTOP_BUILD_VERSION_SOURCE: 'tag',
+      DSH_DESKTOP_UPDATE_CHANNEL: channel,
+      ...(mac ? {
+        DSH_DESKTOP_MACOS_SELF_SIGNED: '1',
+        DSH_DESKTOP_MACOS_SIGNING_IDENTITY: 'A'.repeat(40),
+        DSH_DESKTOP_MACOS_CERTIFICATE_SHA256: 'B'.repeat(64),
+        DSH_DESKTOP_MACOS_CERTIFICATE_COMMON_NAME: 'HeyBuddy Local Test',
+      } : {
+        DSH_DESKTOP_UNSIGNED: '1',
+        DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+        DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+      }),
+    })
+    expect(() => config('1.3.0-rc.8', 'stable')).toThrow('must match')
+    expect(() => config('1.3.0', 'test')).toThrow('must match')
+    expect(() => config('1.3.0-rc.256', 'test')).toThrow('RC sequence')
+    const rc = config('1.3.0-rc.8', 'test')
+    const stable = config('1.3.0', 'stable')
+    expect(rc.extraMetadata).toMatchObject({ version: '1.3.0-rc.8', dshDesktopUpdateChannel: 'test', dshDesktopTarget: target })
+    expect(stable.extraMetadata).toMatchObject({ version: '1.3.0', dshDesktopUpdateChannel: 'stable', dshDesktopTarget: target })
+    expect(rc.appId).toBe(stable.appId)
+    expect(rc.files).toEqual(stable.files)
+    expect(rc.extraResources).toEqual(stable.extraResources)
+    expect(rc.artifactName).toEqual(stable.artifactName)
+    if (mac) {
+      expect(rc.mac).toMatchObject({ bundleShortVersion: '1.3.0', bundleVersion: '1.3.0fc8', forceCodeSigning: true })
+      expect(stable.mac).toMatchObject({ bundleShortVersion: '1.3.0', bundleVersion: '1.3.0', forceCodeSigning: true })
+    } else if (target.startsWith('win')) {
+      expect(rc).toMatchObject({ buildNumber: '8', buildVersion: '1.3.0.8', nsis: { differentialPackage: true } })
+      expect(stable).toMatchObject({ buildNumber: '65535', buildVersion: '1.3.0.65535' })
+    } else {
+      expect(rc.linux.target).toEqual(['deb', 'tar.gz'])
+      expect(rc.buildNumber).toBeUndefined()
+    }
+  },
+)

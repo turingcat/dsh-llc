@@ -3,6 +3,8 @@ import type { AfterPackContext, BeforePackContext } from 'app-builder-lib'
 /** Electron-builder fields asserted by the Desktop release tests. */
 export interface DesktopElectronBuilderConfig {
   readonly appId: string
+  readonly buildNumber?: string
+  readonly buildVersion?: string
   readonly artifactName: string
   readonly protocols: readonly [{ readonly name: 'HeyBuddy'; readonly schemes: readonly ['dsh'] }]
   readonly directories: {
@@ -20,6 +22,8 @@ export interface DesktopElectronBuilderConfig {
     readonly dshDesktopAppId: string
     readonly dshDesktopTarget?: string
     readonly dshGatewayUpdateOrigin?: string
+    readonly dshDesktopUpdateChannel?: 'stable' | 'test'
+    readonly version?: string
     readonly dshSelfSigned?: boolean
   }
   readonly asarUnpack: readonly string[]
@@ -29,6 +33,8 @@ export interface DesktopElectronBuilderConfig {
     ...{ readonly from: string, readonly to: 'tray.ico' }[],
   ]
   readonly mac: {
+    readonly bundleShortVersion?: string
+    readonly bundleVersion?: string
     readonly extendInfo: { readonly NSMicrophoneUsageDescription: string }
     readonly entitlements: string
     readonly entitlementsInherit: string

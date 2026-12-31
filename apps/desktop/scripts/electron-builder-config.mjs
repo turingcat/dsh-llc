@@ -22,11 +22,13 @@ import {
 } from './windows-sign.mjs'
 import { resolveDesktopAutoUpdateConfig } from './desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
-import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
+import { gatewayPackageIdentity, resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment, validateDesktopPolicyConfig } from './desktop-policy-environment.mjs'
 import { desktopTargetBuildPaths, desktopTargetPlatform, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
-import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
+import { inspectWindowsRuntimeSignature, preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
+import { createCachedSigner, windowsSigningPolicyIdentity } from './windows-signature-cache.mjs'
+import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
 import { recordPackagingEvent } from './packaging-run.mjs'
 import { isMacOSSelfSigned, resolveMacOSCodeSigningEnvironment } from './macos-self-signed.mjs'
@@ -123,16 +125,18 @@ export function createElectronBuilderConfig(
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
   const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
+  const gateway = gatewayPackageIdentity(env, buildVersion)
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
+    ...(packagesWindows ? gateway?.windows : undefined),
     protocols: [{ name: DESKTOP_PRODUCT_NAME, schemes: ['dsh'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
       dshDesktopTarget: buildTarget,
       ...(selfSigned ? { dshSelfSigned: true } : {}),
       dshMandatoryUpdatePolicy: policy,
-      ...gatewayOrigin === undefined ? {} : { dshGatewayUpdateOrigin: gatewayOrigin },
+      ...gatewayOrigin === undefined ? {} : { dshGatewayUpdateOrigin: gatewayOrigin, dshDesktopUpdateChannel: gateway?.channel },
       ...extensions.productUrl === undefined ? {} : { homepage: extensions.productUrl },
       ...desktopExtensionExtraMetadata(extensions),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
@@ -153,11 +157,13 @@ export function createElectronBuilderConfig(
     beforeBuild: async () => {
       if (resolvedPlatform !== 'win32') return true
       const installerUiDir = join(buildPaths.root, 'installer-ui')
-      await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
-        '-OutputDirectory', installerUiDir], {
-        env: scrubWindowsSigningEnvironment(env), windowsHide: true,
-      })
+      if (env.DSH_DESKTOP_PREBUILT_INSTALLER_UI !== '1') {
+        await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+          fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
+          '-OutputDirectory', installerUiDir], {
+          env: scrubWindowsSigningEnvironment(env), windowsHide: true,
+        })
+      }
       const installerLogConfigPath = join(installerUiDir, 'installer-log-config.nsh')
       if (extensions.logUploadUrl !== undefined && extensions.logUploadKey !== undefined) {
         mkdirSync(installerUiDir, { recursive: true })
@@ -171,7 +177,25 @@ export function createElectronBuilderConfig(
         rmSync(installerLogConfigPath, { force: true })
       }
       if (windowsSigner !== undefined) {
-        await windowsSigner({ path: join(installerUiDir, 'window-frame.dll'), hash: 'sha256', isNest: false })
+        const frame = { path: join(installerUiDir, 'window-frame.dll'), hash: 'sha256', isNest: false }
+        if (env.DSH_DESKTOP_PREBUILT_INSTALLER_UI === '1') {
+          const runDirectory = env.DSH_DESKTOP_PACKAGING_RUN_DIR
+          if (!runDirectory) throw new Error('Windows installer signing requires a supervised packaging run')
+          await readFile(join(runDirectory, 'run.json'))
+          const root = resolveWindowsSignatureCacheDirectory(env)
+          await prepareWindowsSignatureCacheDirectory(root)
+          const certificate = env.DSH_DESKTOP_WINDOWS_CER_FILE
+          const policy = await windowsSigningPolicyIdentity(certificate, env.DSH_DESKTOP_WINDOWS_SIGNTOOL)
+          const cached = createCachedSigner({
+            root, identity: 'window-frame.dll:' + buildTarget + ':' + policy,
+            thumbprint: new X509Certificate(await readFile(certificate)).fingerprint.replaceAll(':', ''),
+            sign: windowsSigner, inspect: inspectWindowsRuntimeSignature,
+            record: event => recordPackagingEvent(runDirectory, event),
+          })
+          await cached(frame)
+        } else {
+          await windowsSigner(frame)
+        }
       }
       // A falsy result tells electron-builder to omit its production node_modules collection.
       return true
@@ -198,6 +222,7 @@ export function createElectronBuilderConfig(
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
     ],
     mac: {
+      ...gateway?.mac,
       icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
       category: 'public.app-category.developer-tools',
       // macOS matches the application locale against this bundle, not Electron Framework resources.

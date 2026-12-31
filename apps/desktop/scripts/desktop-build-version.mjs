@@ -135,3 +135,38 @@ export function desktopBuildVersionPrefix(productVersion) {
   const [release] = product.version.split('-')
   return `${release}-${requiredFields(product).join('.')}.`
 }
+
+/**
+ * Derive native versions before signing. Reserve the last 16-bit Windows
+ * revision for the final build. Apple uses the fc stage for a release candidate.
+ * @param {NodeJS.ProcessEnv} env - File-owned gateway and channel settings.
+ * @param {string} version - Validated application SemVer.
+ * @returns Gateway package identity, absent for the ordinary updater.
+ */
+export function gatewayPackageIdentity(env, version) {
+  const requested = env.DSH_DESKTOP_UPDATE_CHANNEL
+  if (env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN === undefined) {
+    if (requested === 'test') throw new Error('desktop package: test channel requires DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN')
+    return undefined
+  }
+  const parsed = parseVersion(version, 'gateway version')
+  const channel = parsed.prerelease.length === 0 ? 'stable' : 'test'
+  if (requested !== undefined && requested !== channel) {
+    throw new Error('desktop package: DSH_DESKTOP_UPDATE_CHANNEL must match the gateway version (' + channel + ')')
+  }
+  const [stage, sequence] = parsed.prerelease
+  if (stage !== undefined && (stage !== 'rc' || parsed.prerelease.length !== 2
+    || typeof sequence !== 'number' || sequence < 1 || sequence > 255)) {
+    throw new Error('desktop package: expected an RC sequence between 1 and 255 for native versions')
+  }
+  if (parsed.major > 9999 || parsed.minor > 99 || parsed.patch > 99) {
+    throw new Error('desktop package: gateway version exceeds native version fields')
+  }
+  const short = [parsed.major, parsed.minor, parsed.patch].join('.')
+  const buildNumber = String(sequence ?? 65535)
+  return {
+    channel,
+    windows: { buildNumber, buildVersion: short + '.' + buildNumber },
+    mac: { bundleShortVersion: short, bundleVersion: sequence === undefined ? short : short + 'fc' + String(sequence) },
+  }
+}
