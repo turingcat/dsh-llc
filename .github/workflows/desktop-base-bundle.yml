@@ -18,7 +18,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -280,6 +280,8 @@ jobs:
 
   publish-release:
     name: Publish Desktop base bundle GitHub Release
+    permissions:
+      contents: write
     needs: [export-core-base, export-windows-base, export-kylin-base, export-mac-base]
     if: >-
       always()
