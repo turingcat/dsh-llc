@@ -176,7 +176,7 @@ const harness = await vi.hoisted(async () => {
     whenReady: () => Promise.resolve(),
     getLocale: (): string => 'en-US',
     getPreferredSystemLanguages: () => ['en-US'],
-    getVersion: () => '1.0.0',
+    getVersion: (): string => '1.0.0',
     getAppPath: (): string => 'desktop-test-app',
     setAppLogsPath: vi.fn(),
     // 日志初始化在模块加载时读取 userData;返回测试临时目录,目录由日志模块自建。
@@ -215,6 +215,7 @@ const harness = await vi.hoisted(async () => {
   return {
     failWindow(error: Error) { windowFailure = error },
     showItemInFolder: vi.fn(),
+    gatewayOrigin: undefined as string | undefined,
     packageChannel: undefined as string | undefined,
     authNamespace: undefined as string | undefined,
     feedStateOnSwitch: undefined as { configVersion: string; unlocked: boolean; bundledDshVersion?: string } | undefined,
@@ -343,7 +344,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
     if (path === join('desktop-test-app', 'package.json')) {
-      return Promise.resolve(JSON.stringify({ dshAuthNamespace: harness.authNamespace, dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy, dshDesktopUpdateChannel: harness.packageChannel }))
+      return Promise.resolve(JSON.stringify({ dshAuthNamespace: harness.authNamespace, dshDesktopAppId: 'com.deepseek.dsh', dshMandatoryUpdatePolicy: harness.embeddedPolicy, dshGatewayUpdateOrigin: harness.gatewayOrigin, dshDesktopUpdateChannel: harness.packageChannel }))
     }
     return encoding === undefined ? original.readFile(path) : original.readFile(path, encoding)
   }) }
@@ -463,6 +464,7 @@ function applicationMenuItems(): MenuItemConstructorOptions[] {
 }
 
 beforeEach(() => {
+  harness.gatewayOrigin = undefined
   harness.packageChannel = undefined
   harness.authNamespace = 'test'
   harness.feedStateOnSwitch = undefined
@@ -547,6 +549,50 @@ describe('desktop main startup', () => {
       expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel, unlocked: false })
     },
   )
+
+  it('selects the offline gateway RC default and persists a device-wide switch before checking stable', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64' })
+    harness.gatewayOrigin = 'https://gateway.example.com'
+    harness.packageChannel = 'test'
+    vi.spyOn(harness.app, 'getVersion').mockReturnValue('1.3.0-rc.8')
+    const request = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'))
+    vi.stubGlobal('fetch', request)
+    await readyForUpdate()
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'test', gateway: true })
+    await expect(invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).rejects.toThrow('unsupported gateway channel')
+    await expect(invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'develop')).rejects.toThrow('unsupported gateway channel')
+    expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'stable')).toMatchObject({
+      kind: 'applied', state: { channel: 'stable', gateway: true, changing: false },
+    })
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ updates: { gatewayChannel: 'stable' } })
+    expect(request).toHaveBeenCalledWith('https://gateway.example.com/api/desktop/pre-release?channel=stable&version=1.3.0-rc.8',
+      expect.objectContaining({ method: 'GET' }))
+  })
+
+  it('labels the test feed and explains a lower release in the settings and check dialog', async () => {
+    harness.gatewayOrigin = 'https://gateway.example.com'
+    harness.packageChannel = 'stable'
+    vi.spyOn(harness.app, 'getVersion').mockReturnValue('1.3.0')
+    const filename = 'HeyBuddy-1.3.0-rc.8-win-x64-unsigned.exe'
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      success: true,
+      data: {
+        configured: true, channel: 'test', update_available: false, version: 'v1.3.0-rc.8',
+        platforms: [{ id: 'win-x64', files: [{
+          filename, available: true, format: 'exe', size: 10, sha256: 'a'.repeat(64),
+          url: 'https://download.example.com/rc/releases/1.3.0-rc.8/' + filename,
+        }] }],
+      },
+    })))
+    await readyForUpdate()
+    await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'test')
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'test', olderVersion: '1.3.0-rc.8' })
+    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: expect.stringContaining('Test · Version 1.3.0-rc.8 is older.'), detail: 'Current version: 1.3.0',
+    }))
+  })
 
   it('locks un-unlocked startup to stable, migrates legacy nightly, and persists unlocked UI switches', async () => {
     const directory = join(harness.app.getPath('userData'), 'desktop')

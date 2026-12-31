@@ -69,9 +69,35 @@ describe('syncPrebuiltSettingsClientVersion', () => {
     expect(readFileSync(clientPath, 'utf8')).toContain('return "1.1.0-rc.1";')
   })
 
-  it('is a no-op when buildVersion matches baseVersion or the client file is absent', () => {
+  it.each(['1.3.0-rc.8', '1.3.0'])('rewrites only the minified fallback for %s', (version) => {
+    const root = makeRuntimeRoot()
+    const dir = join(root, 'node_modules', '@deepseek-ai', 'dsh-client-ui-settings-general', 'lib')
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, 'client.js')
+    const source = '(()=>{function resolveCurrentVersion(){const carrier=globalThis.dshDesktop;if(carrier?.protocolVersion===1&&typeof carrier.appVersion===`string`){const runtimeVersion=carrier.appVersion.trim();if(runtimeVersion!==``)return runtimeVersion}return`0.4.0-rc.1`}function unrelated(){return`0.4.0-rc.1`}})()'
+    writeFileSync(path, source)
+    expect(syncPrebuiltSettingsClientVersion(root, '0.4.0-rc.1', version)).toBe(true)
+    expect(readFileSync(path, 'utf8')).toBe(source.replace('0.4.0-rc.1', version))
+  })
+
+  it.each([
+    'function resolveCurrentVersion(){}function unrelated(){return "1.0.0"}',
+    'function resolveCurrentVersion(){return "1.0.0"}function resolveCurrentVersion(){return "1.0.0"}',
+    'function resolveCurrentVersion(){return "1.0.0";return "1.0.0"}',
+    'function unrelated(){return "1.0.0"}',
+  ])('leaves a missing or ambiguous fallback untouched in %s', (source) => {
+    const root = makeRuntimeRoot()
+    const dir = join(root, 'node_modules', '@deepseek-ai', 'dsh-client-ui-settings-general', 'lib')
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, 'client.js')
+    writeFileSync(path, source)
+    expect(() => syncPrebuiltSettingsClientVersion(root, '1.0.0', '1.1.0')).toThrow('expected exactly one')
+    expect(readFileSync(path, 'utf8')).toBe(source)
+  })
+
+  it('requires a materialized settings client when publishing a different version', () => {
     const root = makeRuntimeRoot()
     expect(syncPrebuiltSettingsClientVersion(root, '0.2.0-rc.3', '0.2.0-rc.3')).toBe(false)
-    expect(syncPrebuiltSettingsClientVersion(root, '0.2.0-rc.3', '1.1.0-rc.1')).toBe(false)
+    expect(() => syncPrebuiltSettingsClientVersion(root, '0.2.0-rc.3', '1.1.0-rc.1')).toThrow('ENOENT')
   })
 })

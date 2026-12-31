@@ -9,6 +9,7 @@ export const DESKTOP_SETTINGS_VERSION = '1' as const
 
 const preferencesSchema = z.object({
   allowTestAuthPopupWindow: z.boolean(),
+  gatewayChannel: z.enum(['stable', 'test']),
   channel: z.enum(['nightly', 'stable', 'develop']),
   channelUnlocked: z.boolean(),
 })
@@ -70,6 +71,7 @@ function hasInvalidField(fields: DesktopSettingsFields): boolean {
   return fields.linuxTrayEnabled.kind === 'invalid'
     || fields.allowTestAuthPopupWindow.kind === 'invalid'
     || fields.channel.kind === 'invalid'
+    || fields.gatewayChannel.kind === 'invalid'
     || fields.channelUnlocked.kind === 'invalid'
 }
 
@@ -133,6 +135,7 @@ export class DesktopSettingsFile {
       linuxTrayEnabled: field(z.boolean(), document.linuxTrayEnabled, 'linuxTrayEnabled', this.path),
       allowTestAuthPopupWindow: field(preferencesSchema.shape.allowTestAuthPopupWindow,
         document.updates?.allowTestAuthPopupWindow, 'allowTestAuthPopupWindow', this.path),
+      gatewayChannel: field(preferencesSchema.shape.gatewayChannel, document.updates?.gatewayChannel, 'gatewayChannel', this.path),
       channel: field(preferencesSchema.shape.channel, document.updates?.channel, 'channel', this.path),
       channelUnlocked: field(preferencesSchema.shape.channelUnlocked,
         document.updates?.channelUnlocked, 'channelUnlocked', this.path),

@@ -1,7 +1,7 @@
 /** Export a prebuilt, integrity-verified Desktop base bundle (`packed/*` + `apps/desktop/lib` + optional target runtime). */
 
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -174,6 +174,7 @@ export async function exportDesktopBaseBundle(options: BaseBundleExportOptions):
       runPnpmCommand(['--dir', 'native/system/packages/entry', 'pack', '--pack-destination', packedLandlock], buildEnv)
     }
 
+    let installerUi: string | undefined
     let electronArchive: string | undefined
     let runtimeDir: string | undefined
     let win7OverlayDir: string | undefined
@@ -182,6 +183,17 @@ export async function exportDesktopBaseBundle(options: BaseBundleExportOptions):
 
     if (packageTarget !== undefined) {
       const targetBuildPaths = desktopTargetBuildPaths(packageTarget.name)
+      if (packageTarget.platform === 'win32') {
+        const output = join(workDir, 'installer-ui')
+        execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+          join(APP_ROOT, 'scripts', 'prepare-windows-installer.ps1'), '-OutputDirectory', output],
+        { env: buildEnv, stdio: 'inherit', windowsHide: true })
+        installerUi = join(workDir, 'installer-assets')
+        mkdirSync(installerUi)
+        for (const name of readdirSync(output)) {
+          if (name.endsWith('.bmp') || name === 'window-frame.dll') copyFileSync(join(output, name), join(installerUi, name))
+        }
+      }
       if (packageTarget.name === 'win7-ia32' || packageTarget.name === 'win7-x64') {
         await prepareWin7NodePtyOverride({
           target: packageTarget.name,
@@ -244,6 +256,7 @@ export async function exportDesktopBaseBundle(options: BaseBundleExportOptions):
       packedVendor,
       packedLandlock,
       desktopLib: join(APP_ROOT, 'lib'),
+      ...(installerUi === undefined ? {} : { installerUi }),
       ...(hasOverrides ? { packedOverrides } : {}),
       ...(electronArchive === undefined ? {} : { electronArchive }),
       ...(runtimeDir === undefined ? {} : { runtime: runtimeDir }),

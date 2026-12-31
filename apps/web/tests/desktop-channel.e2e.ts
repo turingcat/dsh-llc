@@ -23,8 +23,15 @@ it('persists a Desktop channel from Settings and keeps external edits startup-on
       await page.exposeFunction('readChannel', () => state)
       const saveChannel = async (channel: NonNullable<DesktopChannelState['channel']>, unlocked: boolean): Promise<DesktopChannelChangeResult> => {
         try {
-          await settings.save(channel, unlocked)
-          state = { channel, unlocked, changing: state.changing }
+          if (state.gateway) {
+            if (channel !== 'test' && channel !== 'stable') throw new Error('Unsupported gateway channel')
+            await settings.saveGateway(channel)
+            state = { channel, gateway: true, unlocked: false, changing: false }
+          } else {
+            if (channel === 'test') throw new Error('Unsupported provider channel')
+            await settings.save(channel, unlocked)
+            state = { channel, unlocked, changing: state.changing }
+          }
           return { kind: 'applied', state }
         } catch (_error) { return { kind: 'failed', state, reason: 'format' } }
       }
@@ -44,13 +51,26 @@ it('persists a Desktop channel from Settings and keeps external edits startup-on
             subscribe: () => () => {} },
         } } })
       })
+      state = { channel: 'test', gateway: true, unlocked: false, changing: false, olderVersion: '1.2.0-rc.9' }
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-      await openSettings(page, 'en')
       const row = page.getByRole('group', { name: 'Update channel', exact: true })
       // The row names a selection before the shell answers; its selector is enabled again only after the save returned.
       const saved = (label: string): Promise<void> =>
         row.getByRole('button', { name: 'Update channel', exact: true, disabled: false }).filter({ hasText: label }).waitFor()
       const versionRow = page.getByText(/^Current version:/u)
+      await openSettings(page, 'en')
+      await saved('Test')
+      await row.getByRole('status').filter({ hasText: '1.2.0-rc.9' }).waitFor()
+      await compareOrRefreshGolden(fileURLToPath(new URL('./expected/desktop-channel/gateway.expected.md', import.meta.url)),
+        await captureStableAria(page, '[role="group"][aria-label="Update channel"]', scaffold.workspaceCwd), webSnapshotMode())
+      await row.getByRole('button', { name: 'Update channel' }).click()
+      expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Stable', 'Test'])
+      await page.getByRole('menuitem', { name: 'Stable', exact: true }).click()
+      await saved('Stable')
+      expect(await settings.loadGateway('1.3.0-rc.8', 'test')).toMatchObject({ channel: 'stable' })
+      state = { channel: 'stable', unlocked: false, changing: false }
+      await page.reload({ waitUntil: 'load' })
+      await openSettings(page, 'en')
       await versionRow.waitFor()
       await row.getByText('Stable', { exact: true }).waitFor()
       await row.getByRole('button', { name: 'Update channel', exact: true }).click()

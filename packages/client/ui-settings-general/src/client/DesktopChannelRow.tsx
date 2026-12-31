@@ -28,22 +28,27 @@ export function DesktopChannelRow({ useChannel, select, t }:
   }, [select])
   const busy = pending !== undefined || state?.changing === true
   const channel = pending ?? state?.channel
+  const gateway = state?.gateway === true
+  const items = gateway
+    ? [{ id: 'stable', label: t('desktop.channel.gatewayStable') }, { id: 'test', label: t('desktop.channel.test') }]
+    : [{ id: 'stable', label: t('desktop.channel.stable') }, { id: 'develop', label: t('desktop.channel.develop') },
+      ...(state?.unlocked === true ? [{ id: 'nightly', label: t('desktop.channel.nightly') }] : [])]
+  const selected = items.find(item => item.id === channel)
   return <div className={css.row} role="group" aria-label={t('desktop.channel.title')}>
     <div className={css.rowText}>
       <div className={css.title}>{t('desktop.channel.title')}</div>
-      <div className={css.description}>{t('desktop.channel.description')}</div>
+      <div className={css.description}>{t(gateway ? 'desktop.channel.gatewayDescription' : 'desktop.channel.description')}</div>
+      {!busy && state?.olderVersion !== undefined && <div role="status">{t('desktop.channel.older', { version: state.olderVersion })}</div>}
       {(failed || state?.error !== undefined) && <div role="alert">{t(failed ? 'desktop.channel.readError' : 'desktop.channel.error')}</div>}
     </div>
     <Menu open={open} onClose={closeMenu} portal align="end"
       selectedId={channel ?? ''}
-      items={[{ id: 'stable', label: t('desktop.channel.stable') }, { id: 'develop', label: t('desktop.channel.develop') },
-        ...(state?.unlocked === true ? [{ id: 'nightly', label: t('desktop.channel.nightly') }] : [])]}
+      items={items}
       onSelect={selectChannel}
       anchor={<button type="button" className={css.selector} disabled={busy || state === undefined}
         aria-busy={busy} aria-label={t('desktop.channel.title')} aria-haspopup="menu" aria-expanded={open}
         onClick={() => { setOpen(!open) }}>
-        {channel === undefined || channel === null
-          ? t('desktop.channel.unavailable') : t(`desktop.channel.${channel}`)}
+        {selected?.label ?? t('desktop.channel.unavailable')}
         {busy ? <IconLoadingOutlineRegular className={css.spinner} /> : <IconChevronDownOutlineRegular className={css.chevron} />}
       </button>} />
   </div>

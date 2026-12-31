@@ -1,7 +1,7 @@
 /** Materialize the repository-owned OA worker and its hash-locked Python dependencies. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { downloadPrimaryRuntimeAsset, unpackPrimaryRuntimeWheel } from '../../../scripts/primary-runtime/prepare.ts'
@@ -11,6 +11,7 @@ import {
   workspaceDependencyPaths,
 } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { generateForwardDef, readPeStaticImports, renamePeImportDlls, type GeneratedForwardDef } from './pe-imports.ts'
+import { inventoryDesktopRuntime } from '../src/runtime-tree.ts'
 import { isWin7Target } from './win7-runtime.mjs'
 
 /** Locked downloadable Python wheel. */
@@ -216,8 +217,40 @@ export async function prepareOaSidecar(options: {
   readonly cache: string
   readonly source?: string
   readonly compileShim?: (request: OaSidecarShimCompileRequest) => void
+  /** Target-local unsigned staging directory and the packaging code revision. */
+  readonly shared?: { root: string; commit: string }
 }): Promise<void> {
   const source = options.source ?? resolve(import.meta.dirname, '../../../python/oa-sidecar')
+  if (options.shared !== undefined) {
+    const { shared, ...inputs } = options
+    const key = createHash('sha256').update(JSON.stringify([
+      shared.commit, options.target, oaSidecarPayloadDigest(source), readFileSync(join(options.payload, 'runtime.json'), 'utf8'),
+    ])).digest('hex')
+    const directory = join(shared.root, key)
+    const staged = join(directory, 'payload')
+    if (!existsSync(directory)) {
+      mkdirSync(shared.root, { recursive: true })
+      const temp = mkdtempSync(join(shared.root, 'stage-'))
+      try {
+        const payload = join(temp, 'payload')
+        mkdirSync(payload)
+        copyFileSync(join(inputs.payload, 'runtime.json'), join(payload, 'runtime.json'))
+        await prepareOaSidecar({ ...inputs, payload })
+        writeFileSync(join(temp, 'inventory.json'), JSON.stringify(inventoryDesktopRuntime(payload)))
+        renameSync(temp, directory)
+      } finally {
+        rmSync(temp, { recursive: true, force: true })
+      }
+    } else {
+      console.log('desktop package: reusing prepared OA sidecar', options.target, key)
+    }
+    if (JSON.stringify(inventoryDesktopRuntime(staged)) !== readFileSync(join(directory, 'inventory.json'), 'utf8')) {
+      throw new Error('desktop package: prepared OA sidecar integrity mismatch')
+    }
+    rmSync(join(inputs.payload, 'oa-sidecar'), { recursive: true, force: true })
+    cpSync(staged, inputs.payload, { recursive: true })
+    return
+  }
   const lock = JSON.parse(readFileSync(join(source, 'runtime-lock.json'), 'utf8')) as SidecarLock
   const targetWheels = lock.targets[options.target]
   if (targetWheels === undefined) throw new Error(`missing OA sidecar wheel target: ${options.target}`)

@@ -94,6 +94,8 @@ export interface DesktopBaseBundleManifest {
 
 /** Repository build directories collected into a prebuilt base bundle. */
 export interface DesktopBaseBundleSources {
+  /** Pre-signing Windows installer DLL and bitmaps shared by sibling packages. */
+  readonly installerUi?: string
   /** Packed `@deepseek-ai/dsh` family and host tarballs (`packed/dsh/`). */
   readonly packedDsh: string
   /** Packed `@deepseek-ai/cordis` vendor tarballs (`packed/vendor/`). */
@@ -403,6 +405,9 @@ export function createDesktopBaseBundleDirectory(
   copyRequiredDirectory(sources.packedVendor, join(targetDir, 'packed', 'vendor'), 'packed vendor')
   copyRequiredDirectory(sources.packedLandlock, join(targetDir, 'packed', 'landlock'), 'packed landlock')
   copyRequiredDirectory(sources.desktopLib, join(targetDir, 'desktop-lib'), 'desktop lib', true)
+  if (sources.installerUi !== undefined) {
+    copyRequiredDirectory(sources.installerUi, join(targetDir, 'desktop-lib', 'installer-ui'), 'installer UI')
+  }
   if (
     sources.packedOverrides !== undefined
     && existsSync(sources.packedOverrides)

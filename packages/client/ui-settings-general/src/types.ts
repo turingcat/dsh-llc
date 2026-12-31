@@ -46,10 +46,12 @@ export interface DesktopAboutBridge {
 }
 
 /** Shell-owned channel choices exposed through the isolated preload. */
-export type DesktopUpdateChannel = 'nightly' | 'stable' | 'develop'
+export type DesktopUpdateChannel = 'nightly' | 'stable' | 'develop' | 'test'
 
 /** Current runtime selection and application status; failure never implies a successful switch. */
 export interface DesktopChannelState {
+  readonly gateway?: boolean
+  readonly olderVersion?: string
   readonly channel: DesktopUpdateChannel | null
   readonly unlocked: boolean
   readonly changing: boolean

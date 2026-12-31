@@ -336,3 +336,20 @@ it('keeps preferences and the effective channel after a failed write and retries
     kind: 'ready', document: { version: '1', linuxTrayEnabled: false, updates: { channel: 'develop', channelUnlocked: true } },
   })
 })
+
+it('defaults offline by installed release and keeps only explicit gateway choices across package and account changes', async () => {
+  const { root, file } = await fixture()
+  const settings = new DesktopUpdateSettings(root)
+  expect(await settings.loadGateway('1.3.0', 'stable')).toMatchObject({ channel: 'stable' })
+  await file.initialize('stable')
+  expect(await settings.loadGateway('1.3.0-rc.6', undefined)).toMatchObject({ channel: 'test' })
+  expect(await settings.loadGateway('1.3.0-rc.8', 'test')).toMatchObject({ channel: 'test' })
+  await settings.saveGateway('test')
+  const restarted = new DesktopUpdateSettings(root)
+  expect(await restarted.loadGateway('1.3.0', 'stable')).toMatchObject({ channel: 'test' })
+  await restarted.saveGateway('stable')
+  expect(await settings.loadGateway('1.4.0-rc.1', 'test')).toMatchObject({ channel: 'stable' })
+  expect(await file.read()).toMatchObject({ document: { updates: { channel: 'stable', gatewayChannel: 'stable' } } })
+  await writeFile(file.path, JSON.stringify({ updates: { gatewayChannel: 'nightly' } }))
+  expect(await settings.loadGateway('1.3.0', 'stable')).toMatchObject({ kind: 'error' })
+})

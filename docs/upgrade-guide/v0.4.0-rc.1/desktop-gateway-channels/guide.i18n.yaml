@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.4.0-rc.1/desktop-gateway-channels/guide.md
+/:
+  en: d1e0d0704a3d9dbc
+  zh: 13b92424c197de3a
+/desktop-gateway-checks-select-a-release-channel:
+  en: 84dcc06334b64e36
+  zh: b6e89092db60aad4
+/desktop-gateway-checks-select-a-release-channel/change:
+  en: 09a8d602e232ccf3
+  zh: c0e6b2017d53c968
+/desktop-gateway-checks-select-a-release-channel/migration:
+  en: 3ee249be58739667
+  zh: eda5b666e26bfe76

@@ -41,6 +41,7 @@ export function CurrentVersionRow({ t, useChannel, unlock }: CurrentVersionRowPr
   const state = snapshot.state
   const canUnlock = unlock !== undefined
     && state !== undefined
+    && !state.gateway
     && !state.unlocked
     && !state.changing
     && state.error === undefined

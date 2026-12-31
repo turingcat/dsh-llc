@@ -794,6 +794,11 @@ async function main(): Promise<void> {
     else if (!shuttingDown) backendReady = state.phase === 'ready'
   })
 
+  const updateMessage = (message: string): string => {
+    if (!channelState?.gateway || channelState.channel === null) return message
+    const channel = updates.selectedChannel === 'test' ? locale.messages.updateTest : locale.messages.updateStable
+    return channel + ' · ' + message
+  }
   const updateErrors = new WeakMap<DesktopUpdateState, Promise<void>>()
   const showUpdateFailure = (state: DesktopUpdateState): Promise<void> => {
     if (state.phase !== 'error') return Promise.resolve()
@@ -801,7 +806,7 @@ async function main(): Promise<void> {
     let shown = updateErrors.get(state)
     if (shown === undefined) {
       shown = ordinaryMessageBox({ type: 'error', title: locale.messages.updateFailedTitle,
-        message: desktopUpdateErrorSummary(state, locale.messages),
+        message: updateMessage(desktopUpdateErrorSummary(state, locale.messages)),
         technicalDetails: state.technicalDetails ?? state.message ?? '' }).then(() => {})
       updateErrors.set(state, shown)
     }
@@ -810,6 +815,9 @@ async function main(): Promise<void> {
   const publishUpdate = (state: DesktopUpdateState): DesktopUpdateState => {
     updateJournal?.state(state)
     updateState = state
+    if (channelState?.gateway && channelState.olderVersion !== (state.phase === 'idle' ? state.version : undefined)) {
+      publishChannel(channelState)
+    }
     if (state.phase === 'error') {
       // 更新失败统一记一条 error 日志走既有上传链路:检查失败无 UI 反馈且
       // 此前完全不可见,服务端靠此行观测更新失败分布。
@@ -899,9 +907,16 @@ async function main(): Promise<void> {
   }
 
   const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel)
-  const initialChannel = await channelSettings.load()
+  const gatewayUpdateOrigin = resolveGatewayUpdateOrigin(app.isPackaged
+    ? (typeof manifest.dshGatewayUpdateOrigin === 'string' ? manifest.dshGatewayUpdateOrigin : undefined)
+    : process.env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN)
+  const loadChannel = () => gatewayUpdateOrigin === undefined
+    ? channelSettings.load()
+    : channelSettings.loadGateway(app.getVersion(), manifest.dshDesktopUpdateChannel)
+  const initialChannel = await loadChannel()
   let configVersion: DesktopUpdateConfigVersion = initialChannel.kind === 'ready' ? initialChannel.configVersion : '0'
   channelState = {
+    ...(gatewayUpdateOrigin === undefined ? {} : { gateway: true }),
     channel: initialChannel.kind === 'ready' ? initialChannel.channel : null,
     unlocked: initialChannel.kind === 'ready' ? initialChannel.unlocked : false,
     changing: false,
@@ -915,9 +930,6 @@ async function main(): Promise<void> {
     ? manifest.dshDesktopTarget
     : undefined
   const gatewayChannel = resolveGatewayUpdateChannel(desktopTarget, process.platform, process.arch)
-  const gatewayUpdateOrigin = resolveGatewayUpdateOrigin(app.isPackaged
-    ? (typeof manifest.dshGatewayUpdateOrigin === 'string' ? manifest.dshGatewayUpdateOrigin : undefined)
-    : process.env.DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN)
   const manualGatewayInstaller = gatewayUpdateOrigin !== undefined && process.platform !== 'win32'
   const updateNotesLabels = () => ({
     highlightsHeading: locale.messages.updateNotesHighlights,
@@ -950,7 +962,7 @@ async function main(): Promise<void> {
       )
     const confirmation: UpdateDialogOptions = {
       type: warning ? 'warning' : 'info', title: locale.messages.updateTitle,
-      message: warning?.message ?? ready.message,
+      message: updateMessage(warning?.message ?? ready.message),
       detail: warning?.detail ?? ready.detail,
       ...(readyNotes === undefined ? {} : { releaseNotes: readyNotes }),
       buttons: warning
@@ -1000,15 +1012,21 @@ async function main(): Promise<void> {
     publishUpdate, beforeUpdateRestart,
     undefined, undefined, undefined,
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
-    updateChannel,
+    updateChannel === 'test' ? 'stable' : updateChannel,
     undefined,
     () => ({ configVersion, unlocked: channelState?.unlocked ?? false, bundledDshVersion: readBundledDshVersion() }),
   ) : new GatewayUpdateCoordinator(publishUpdate, beforeUpdateRestart, {
+    feed: updateChannel === 'test' ? 'test' : 'stable',
     origin: gatewayUpdateOrigin, channel: gatewayChannel, downloadDir: join(app.getPath('userData'), 'gateway-updates'),
   })
 
-  if (initialChannel.kind === 'error' && updates instanceof DesktopUpdateCoordinator) updates.suspendConfiguration(initialChannel.error.path)
+  if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
   const publishChannel = (state: DesktopChannelState): DesktopChannelState => {
+    if (updates instanceof GatewayUpdateCoordinator) {
+      const { olderVersion: _older, ...selection } = state
+      const olderVersion = updates.state.phase === 'idle' ? updates.state.version : undefined
+      state = { ...selection, gateway: true, ...(olderVersion === undefined ? {} : { olderVersion }) }
+    }
     channelState = state
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesChannelChanged, state)
@@ -1030,6 +1048,7 @@ async function main(): Promise<void> {
     if (!isMandatory()) await windowShown()
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A quit can begin while the show is awaited.
     if (quitting) return state
+    if (revision !== updates.revision || channelState?.changing) return updates.state
     return updates.install(version, revision)
   }
   const windowShown = (): Promise<void> => new Promise((resolve) => {
@@ -1178,9 +1197,25 @@ async function main(): Promise<void> {
     return channelState
   })
   let channelRequests = 0
-  const changeChannel = async (channel: unknown, unlock: boolean): Promise<DesktopChannelChangeResult> => {
-    if (updates instanceof GatewayUpdateCoordinator) throw new Error('desktop update: gateway channel is fixed')
+  const channelSelection = (channel: unknown) => {
+    if (updates instanceof GatewayUpdateCoordinator) {
+      if (channel !== 'stable' && channel !== 'test') throw new Error('desktop update: unsupported gateway channel')
+      return {
+        apply: (persist: () => Promise<void>) => updates.switchChannel(channel, persist),
+        save: async () => {
+          await channelSettings.saveGateway(channel)
+          if (updates.selectedChannel !== channel && promptOperation !== undefined) updateDialog.cancel()
+        },
+      }
+    }
     if (!isDesktopUpdateChannel(channel)) throw new Error('desktop update: unsupported channel')
+    return {
+      apply: (persist: () => Promise<void>) => updates.switchChannel(channel, persist),
+      save: (unlocked: boolean) => channelSettings.save(channel, unlocked),
+    }
+  }
+  const changeChannel = async (channel: unknown, unlock: boolean): Promise<DesktopChannelChangeResult> => {
+    const selection = channelSelection(channel)
     if (channelState === undefined) throw new Error('desktop update: settings are not initialized')
     if (channel === 'nightly' && !channelState.unlocked && !unlock) {
       throw new Error('desktop update: nightly requires explicit confirmation')
@@ -1188,10 +1223,10 @@ async function main(): Promise<void> {
     channelRequests++
     publishChannel({ ...channelState, changing: true })
     try {
-      const kind = await updates.switchChannel(channel, async () => {
+      const persist = async (): Promise<void> => {
         try {
           const unlocked = channelState?.unlocked === true || unlock
-          await channelSettings.save(channel, unlocked)
+          await selection.save(unlocked)
           configVersion = '1'
           if (channelState !== undefined) channelState = { ...channelState, unlocked }
         } catch (error) {
@@ -1207,7 +1242,8 @@ async function main(): Promise<void> {
           }
           throw error
         }
-      })
+      }
+      const kind = await selection.apply(persist)
       if (kind === 'applied') void mandatoryPolicy?.check('channel-change', true).catch((error: unknown) => { console.error(error) })
       return {
         kind,
@@ -1291,7 +1327,7 @@ async function main(): Promise<void> {
               channelRequests++
               publishChannel({ ...channelState, changing: true })
               try {
-                const loaded = await channelSettings.load()
+                const loaded = await loadChannel()
                 if (loaded.kind === 'error') {
                   configVersion = '0'
                   publishChannel({ ...channelState, changing: true, error: configurationFailure(loaded.error) })
@@ -1299,7 +1335,7 @@ async function main(): Promise<void> {
                 }
                 configVersion = loaded.configVersion
                 channelState = { ...channelState, unlocked: loaded.unlocked }
-                if (updates instanceof DesktopUpdateCoordinator) await updates.switchChannel(loaded.channel, async () => {})
+                await channelSelection(loaded.channel).apply(async () => {})
                 publishChannel({
                   channel: updates.selectedChannel,
                   unlocked: loaded.unlocked,
@@ -1338,7 +1374,7 @@ async function main(): Promise<void> {
         return Promise.resolve()
       }
       const options = { type: 'info' as const, title: locale.messages.updateCheckTitle,
-        message: updates.state.phase === 'downloading' ? locale.messages.updateDownloadInProgress : locale.messages.updateVerifying,
+        message: updateMessage(updates.state.phase === 'downloading' ? locale.messages.updateDownloadInProgress : locale.messages.updateVerifying),
         detail: updates.state.phase === 'downloading' ? locale.messages.updateDownloadDetail : '', buttons: [locale.messages.updateClose], cancelId: 0,
       }
       return ordinaryMessageBox(options).then(() => {}).catch(async (error: unknown) => {
@@ -1362,25 +1398,30 @@ async function main(): Promise<void> {
       try {
         let state = updates.state
         const startRevision = updates.revision
+        const startChannel = updates.selectedChannel
         const isGateway = updates instanceof GatewayUpdateCoordinator
-        if (manual || state.phase === 'idle' || (state.phase === 'error' && state.failedOperation === 'check')) {
+        if (manual || state.phase === 'idle' || (isGateway && state.phase === 'checking')
+          || (state.phase === 'error' && state.failedOperation === 'check')) {
           controller = new AbortController()
           ordinaryDialogs.add(controller)
           const parent = currentDialogWindow()
           progress = parent === undefined ? Promise.resolve() : updateDialog.show(parent, { type: 'info', title: locale.messages.updateCheckTitle,
-            message: locale.messages.updateChecking, buttons: [locale.messages.later], cancelId: 0, signal: controller.signal })
+            message: updateMessage(locale.messages.updateChecking),
+            buttons: [locale.messages.later], cancelId: 0, signal: controller.signal })
           if (!joinedPolicyAuthentication) {
             void checkPolicyManually('deferred').catch((error: unknown) => { console.error(error) })
           }
           state = await updateSchedule.check(true)
         }
-        if (!isGateway && startRevision !== updates.revision) return
+        if (channelState?.changing || startChannel !== updates.selectedChannel || (!isGateway && startRevision !== updates.revision)) return
         const revision = updates.revision
         if (isMandatory()) { mandatoryUI?.focus(); return }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
           await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
-            message: locale.messages.updateCurrent,
+            message: updateMessage(isGateway && state.version !== undefined
+              ? formatDesktopMessage(locale.messages.updateOlder, { version: state.version })
+              : locale.messages.updateCurrent),
             detail: formatDesktopMessage(locale.messages.updateCurrentDetail, { version: app.getVersion() }) })
           return
         }
@@ -1400,13 +1441,14 @@ async function main(): Promise<void> {
         const requireConfirmation = manual || (isAvailable && dialogNotes !== undefined)
         while (requireConfirmation) {
           const result = await ordinaryMessageBox({ title: locale.messages.updateCheckTitle,
-            message: formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' }),
+            message: updateMessage(formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' })),
             detail: locale.messages.updateDetail,
             ...(dialogNotes === undefined ? {} : { releaseNotes: dialogNotes }),
             buttons: [locale.messages.updateDownload], cancelId: 1 })
           if (result.response !== 0) return
+          if (channelState?.changing) return
           if (promptRevision === updates.revision) break
-          if (!isGateway) return
+          if (!isGateway || startChannel !== updates.selectedChannel) return
           state = updates.state
           if (state.phase !== 'available' || state.version === undefined || isMandatory()) return
           promptRevision = updates.revision
@@ -1488,7 +1530,7 @@ async function main(): Promise<void> {
   const announcedUpdates = new Set<string>()
   const presentUpdateAnnouncement = (): void => {
     const state = updates.state
-    if (state.phase !== 'available' || state.version === undefined || announcedUpdates.has(state.version)) return
+    if (state.phase !== 'available' || state.version === undefined || channelState?.changing || announcedUpdates.has(state.version)) return
     if (isMandatory()) return
     // 手动检查等更新提示会自行向用户呈现同一结果，本版本不再重复弹出。
     if (promptOperation !== undefined) { announcedUpdates.add(state.version); return }
@@ -1496,16 +1538,18 @@ async function main(): Promise<void> {
     if (window === undefined || window.isDestroyed() || !window.isVisible() || updateDialog.isOpen) return
     announcedUpdates.add(state.version)
     const version = state.version
+    const revision = updates.revision
+    const releaseNotes = selectReleaseNotesForUpgrade(state.releaseNotes, app.getVersion(), version, updateNotesLabels())
     promptOperation = Promise.resolve().then(async () => {
+      if (channelState?.changing || revision !== updates.revision) return
       const result = await ordinaryMessageBox({ type: 'info', title: locale.messages.updateTitle,
-        message: formatDesktopMessage(locale.messages.updateAvailable, { version }),
+        message: updateMessage(formatDesktopMessage(locale.messages.updateAvailable, { version })),
         detail: locale.messages.updateDetail,
+        ...(releaseNotes === undefined ? {} : { releaseNotes }),
         buttons: [locale.messages.updateDownload, locale.messages.updateLater], defaultId: 0, cancelId: 1 }, window)
       if (result.response !== 0 || isMandatory()) return
-      // 弹窗打开期间可能已发布更高版本：下载当前提供的版本，安装确认会再次显示确切版本号。
-      const current = updates.state
-      if (current.phase === 'available' && current.version !== undefined) {
-        await showUpdateFailure(await downloadUpdate(current.version))
+      if (!channelState?.changing && updates.revision === revision && updates.state.phase === 'available' && updates.state.version === version) {
+        await showUpdateFailure(await downloadUpdate(version, revision))
       }
     }).catch((error: unknown) => showUpdateFailure({ phase: 'error', failedOperation: 'download',
       message: desktopErrorState(error).message }))

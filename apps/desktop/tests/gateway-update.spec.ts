@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -29,7 +29,8 @@ const DEFAULT_COS_ROOT = 'https://download.linyeyun.cn/heybuddy/stable'
 function preReleaseBody(
   version = 'v1.1.0',
   overrides: Partial<Record<Channel, { format: string; filename: string; url: string; available: boolean }[]>> = {},
-): Record<string, unknown> {
+  payload: number[][] = [[4]],
+) {
   const stripped = version.replace(/^[vV]/u, '')
   const defaults: Record<Channel, { format: string; filename: string; url: string; available: boolean }[]> = {
     'win-x64': [{
@@ -71,13 +72,20 @@ function preReleaseBody(
   }
   const platforms = (Object.keys(defaults) as Channel[]).map(id => ({
     id,
-    files: overrides[id] ?? defaults[id],
+    files: (overrides[id] ?? defaults[id]).map(file => ({
+      ...file,
+      url: file.url.replace(DEFAULT_COS_ROOT + '/', DEFAULT_COS_ROOT.replace('/stable', stripped.includes('-') ? '/rc' : '/stable') + '/releases/' + stripped + '/'),
+      size: payload.flat().length,
+      sha256: sha256Of(payload),
+    })),
   }))
   return {
     success: true,
     message: '',
     data: {
       configured: true,
+      channel: stripped.includes('-') ? 'test' : 'stable',
+      update_available: true,
       version,
       platforms,
     },
@@ -144,6 +152,9 @@ afterEach(() => {
 
 async function fixture(options: {
   release?: () => Response
+  feed?: 'stable' | 'test'
+  installed?: string
+  payload?: number[][]
   platform?: string
   channel?: Channel | undefined
   omitChannel?: boolean
@@ -152,7 +163,7 @@ async function fixture(options: {
 } = {}): Promise<Fixture> {
   const downloadDir = await mkdtemp(join(tmpdir(), 'gateway-update-'))
   directories.push(downloadDir)
-  const fetchImpl = vi.fn(async () => options.release?.() ?? jsonResponse(preReleaseBody('v1.1.0')))
+  const fetchImpl = vi.fn(async () => options.release?.() ?? jsonResponse(preReleaseBody('v1.1.0', {}, options.payload)))
   const beforeRestart = vi.fn<() => Promise<boolean>>(async () => true)
   const launchInstaller = vi.fn<() => Promise<void> | void>()
   const quit = vi.fn()
@@ -166,7 +177,8 @@ async function fixture(options: {
       platform: options.platform ?? 'win32',
       ...(options.omitChannel ? {} : 'channel' in options ? { channel: options.channel } : { channel: 'win-x64' }),
       timeoutMs: options.timeoutMs ?? 5_000,
-      currentVersion: () => '1.0.0',
+      feed: options.feed ?? 'stable',
+      currentVersion: () => options.installed ?? '1.0.0',
       fetchImpl,
       ...(options.useDefaultLauncher ? {} : { launchInstaller }),
       quit,
@@ -216,9 +228,9 @@ describe('gateway desktop release parsing', () => {
     ['kylin-x64', 'HeyBuddy-1.1.0-rc.9-kylin-x64-unsigned.deb'],
     ['kylin-arm64', 'HeyBuddy-1.1.0-rc.9-kylin-arm64-unsigned.deb'],
   ] as const)('parses %s from /api/desktop/pre-release including prerelease and unsigned/self-signed names', (channel, filename) => {
-    expect(parseGatewayDesktopRelease(preReleaseBody('v1.1.0-rc.9'), channel)).toEqual({
+    expect(parseGatewayDesktopRelease(preReleaseBody('v1.1.0-rc.9'), channel, 'test')).toMatchObject({
       version: '1.1.0-rc.9',
-      downloadUrl: `${DEFAULT_COS_ROOT}/${filename}`,
+      downloadUrl: 'https://download.linyeyun.cn/heybuddy/rc/releases/1.1.0-rc.9/' + filename,
       filename,
     })
   })
@@ -265,13 +277,13 @@ describe('gateway desktop release parsing', () => {
     expect(parseGatewayDesktopRelease(preReleaseBody('1.2.0', {
       'win-x64': [{
         format: 'exe',
-        filename: 'HeyBuddy-1.2.0-win-x64.exe',
+        filename: 'heybuddy-1.2.0-WIN-X64.EXE',
         url: 'https://download.linyeyun.cn/heybuddy/stable/heybuddy-1.2.0%2DWIN%2DX64.EXE',
         available: true,
       }],
-    }), 'win-x64')).toEqual({
+    }), 'win-x64')).toMatchObject({
       version: '1.2.0',
-      downloadUrl: 'https://download.linyeyun.cn/heybuddy/stable/heybuddy-1.2.0%2DWIN%2DX64.EXE',
+      downloadUrl: 'https://download.linyeyun.cn/heybuddy/stable/releases/1.2.0/heybuddy-1.2.0%2DWIN%2DX64.EXE',
       filename: 'heybuddy-1.2.0-WIN-X64.EXE',
     })
   })
@@ -367,12 +379,12 @@ describe('gateway desktop release parsing', () => {
         .platforms.find(item => item.id === 'win-x64')!
       const file = winPlatform.files[0]!
       file.filename = file.filename.replace('1.2.0', badVersion)
-      file.url = file.url.replace('1.2.0', encodeURIComponent(badVersion))
+      file.url = file.url.replace('HeyBuddy-1.2.0', 'HeyBuddy-' + encodeURIComponent(badVersion))
       expect(() => parseGatewayDesktopRelease(body, 'win-x64')).toThrow(/not valid SemVer|carries no version/u)
     }
 
-    expect(parseGatewayDesktopRelease(preReleaseBody('v1.2.2-rc.10'), 'win-x64')?.version).toBe('1.2.2-rc.10')
-    expect(parseGatewayDesktopRelease(preReleaseBody('1.0.0-rc.9007199254740991'), 'win-x64')?.version).toBe('1.0.0-rc.9007199254740991')
+    expect(parseGatewayDesktopRelease(preReleaseBody('v1.2.2-rc.10'), 'win-x64', 'test')?.version).toBe('1.2.2-rc.10')
+    expect(parseGatewayDesktopRelease(preReleaseBody('1.0.0-rc.9007199254740991'), 'win-x64', 'test')?.version).toBe('1.0.0-rc.9007199254740991')
     expect(parseGatewayDesktopRelease(preReleaseBody('1.2.2'), 'win-x64')?.version).toBe('1.2.2')
   })
 
@@ -439,6 +451,119 @@ describe('gateway sha256 parsing and installer filename helpers', () => {
 
 describe('gateway update coordinator', () => {
   it.each([
+    ['1.3.0-rc.6', '1.3.0-rc.8', 'available'],
+    ['1.3.0-rc.9', '1.3.0-rc.10', 'available'],
+    ['1.3.0-rc.8', '1.3.0', 'available'],
+    ['1.3.0', '1.3.0-rc.10', 'idle'],
+    ['1.3.0', '1.3.0', 'idle'],
+  ])('compares %s with %s before offering an update', async (installed, version, phase) => {
+    const feed = version.includes('-') ? 'test' : 'stable'
+    const f = await fixture({ installed, feed, release: () => jsonResponse(preReleaseBody(version)) })
+    expect((await f.coordinator.check()).phase).toBe(phase)
+    expect(f.fetchImpl).toHaveBeenCalledWith('https://gateway.example.com/api/desktop/pre-release?channel=' + feed + '&version=' + installed,
+      expect.objectContaining({ method: 'GET' }))
+    if (phase === 'idle') await expect(f.coordinator.download(version)).rejects.toThrow('no checked update')
+  })
+
+  it('rejects mismatched response channels, URL roots, versions, sizes and digests', async () => {
+    const body = preReleaseBody('1.3.0-rc.8')
+    const { data } = body
+    expect(() => parseGatewayDesktopRelease(body, 'win-x64', 'stable')).toThrow('channel mismatch')
+    data.channel = 'stable'
+    expect(() => parseGatewayDesktopRelease(body, 'win-x64', 'stable')).toThrow('channel mismatch')
+    data.channel = 'test'
+    const file = data.platforms[0]!.files[0]!
+    const url = file.url
+    for (const bad of [url.replace('/rc/', '/stable/'), url.replace('/1.3.0-rc.8/', '/1.3.0/')]) {
+      file.url = bad
+      expect(() => parseGatewayDesktopRelease(body, 'win-x64', 'test')).toThrow('release path')
+    }
+    file.url = url
+    file.size = 0
+    expect(() => parseGatewayDesktopRelease(body, 'win-x64', 'test')).toThrow('size')
+    file.size = 1
+    file.sha256 = '0'.repeat(64)
+    const f = await fixture({ feed: 'test', release: () => jsonResponse(body) })
+    await f.coordinator.check()
+    f.fetchImpl.mockResolvedValueOnce(downloadResponse([[4]], 1))
+      .mockResolvedValueOnce(checksumResponse([[4]], 'HeyBuddy-1.3.0-rc.8-win-x64-unsigned.exe'))
+    expect(await f.coordinator.download('1.3.0-rc.8')).toMatchObject({ phase: 'error', message: expect.stringMatching(/checksum mismatch/u) })
+    expect(await readdir(f.downloadDir)).toEqual([])
+    await expect(f.coordinator.install('1.3.0-rc.8')).rejects.toThrow('not ready')
+  })
+
+  it('retires delayed checks, filters notes and checks the new selection immediately', async () => {
+    const f = await fixture()
+    const first = Promise.withResolvers<Response>()
+    const started = Promise.withResolvers<undefined>()
+    const body = preReleaseBody('1.3.0-rc.8')
+    Object.assign(body.data, { release_notes: { schema_version: 1, releases: [
+      { version: '1.3.0-rc.8', date: '2026-12-31', summary: 'Preview' },
+      { version: '1.2.0', date: '2026-12-30', summary: 'Stable' },
+    ] } })
+    f.fetchImpl.mockImplementationOnce(() => { started.resolve(undefined); return first.promise }).mockResolvedValueOnce(jsonResponse(body))
+    const old = f.coordinator.check(true)
+    await started.promise
+    await f.coordinator.switchChannel('test', async () => {})
+    expect(f.fetchImpl).toHaveBeenCalledTimes(2)
+    first.resolve(jsonResponse(preReleaseBody('1.4.0')))
+    await old
+    const state = await f.coordinator.check()
+    expect(state.version).toBe('1.3.0-rc.8')
+    expect(state.releaseNotes?.releases.map(entry => entry.version)).toEqual(['1.3.0-rc.8'])
+    expect(f.states.some(value => value.version === '1.4.0')).toBe(false)
+  })
+
+  it('bounds the delay before the first installer headers and refuses unrelated notes', async () => {
+    const body = preReleaseBody()
+    Object.assign(body.data, { release_notes: { channel: 'test', schema_version: 1, releases: [
+      { version: '1.1.0', date: '2026-12-31', summary: 'Wrong feed' },
+    ] } })
+    const f = await fixture({ timeoutMs: 40, release: () => jsonResponse(body) })
+    expect((await f.coordinator.check()).releaseNotes).toBeUndefined()
+    f.fetchImpl.mockImplementationOnce(() => new Promise<Response>(() => {}))
+    expect(await f.coordinator.download('1.1.0')).toMatchObject({ phase: 'error', message: expect.stringMatching(/ETIMEDOUT/u) })
+  })
+
+  it('cancels a stalled download, rejects the old confirmation and retains the channel on save failure', async () => {
+    const f = await fixture()
+    await f.coordinator.check()
+    const old = f.coordinator.revision
+    await expect(f.coordinator.switchChannel('test', async () => { throw new Error('read only') })).rejects.toThrow('read only')
+    expect(f.coordinator.selectedChannel).toBe('stable')
+    const started = Promise.withResolvers<undefined>()
+    f.fetchImpl.mockImplementationOnce(() => { started.resolve(undefined); return new Promise<Response>(() => {}) })
+      .mockResolvedValueOnce(jsonResponse(preReleaseBody('1.3.0-rc.8')))
+    const download = f.coordinator.download('1.1.0')
+    await started.promise
+    await f.coordinator.switchChannel('test', async () => {})
+    await download
+    await expect(f.coordinator.download('1.1.0', old)).rejects.toThrow('stale')
+    await expect(f.coordinator.install('1.1.0', old)).rejects.toThrow('not ready')
+    expect(f.launchInstaller).not.toHaveBeenCalled()
+  })
+
+  it('checks cached bytes at handoff, blocks switches during confirmation and deletes retired installers', async () => {
+    const f = await fixture()
+    const filename = 'HeyBuddy-1.1.0-win-x64-unsigned.exe'
+    await f.coordinator.check()
+    f.fetchImpl.mockResolvedValueOnce(downloadResponse([[4]], 1)).mockResolvedValueOnce(checksumResponse([[4]], filename))
+    await f.coordinator.download('1.1.0')
+    const path = join(f.downloadDir, filename)
+    await writeFile(path, 'changed')
+    const confirm = Promise.withResolvers<boolean>()
+    f.beforeRestart.mockReturnValueOnce(confirm.promise)
+    const install = f.coordinator.install('1.1.0')
+    await expect(f.coordinator.switchChannel('test', async () => {})).rejects.toThrow('in progress')
+    confirm.resolve(true)
+    expect(await install).toMatchObject({ phase: 'error', failedOperation: 'install' })
+    expect(f.launchInstaller).not.toHaveBeenCalled()
+    await f.coordinator.switchChannel('test', async () => {})
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(f.coordinator.install('1.1.0')).rejects.toThrow('not ready')
+  })
+
+  it.each([
     ['win32', 'win-x64'],
     ['win32', 'win7-x64'],
     ['win32', 'win7-ia32'],
@@ -448,7 +573,7 @@ describe('gateway update coordinator', () => {
   ] as const)('polls /api/desktop/pre-release and offers updates on %s (%s)', async (platform, channel) => {
     const f = await fixture({ platform, channel })
     expect(await f.coordinator.check()).toEqual({ phase: 'available', version: '1.1.0' })
-    expect(f.fetchImpl).toHaveBeenCalledWith('https://gateway.example.com/api/desktop/pre-release',
+    expect(f.fetchImpl).toHaveBeenCalledWith('https://gateway.example.com/api/desktop/pre-release?channel=stable&version=1.0.0',
       expect.objectContaining({ method: 'GET' }))
   })
 
@@ -480,7 +605,7 @@ describe('gateway update coordinator', () => {
     expect(await equal.coordinator.check()).toEqual({ phase: 'idle' })
 
     const older = await fixture({ release: () => jsonResponse(preReleaseBody('v0.9.0')) })
-    expect(await older.coordinator.check()).toEqual({ phase: 'idle' })
+    expect(await older.coordinator.check()).toEqual({ phase: 'idle', version: '0.9.0' })
   })
 
   it('reports check HTTP errors, non-JSON bodies, network codes, timeouts (ETIMEDOUT), and disposal abort', async () => {
@@ -516,7 +641,7 @@ describe('gateway update coordinator', () => {
   }, 10_000)
 
   it('downloads installer with progress, verifies sibling .sha256, and reaches ready', async () => {
-    const f = await fixture({ platform: 'darwin', channel: 'mac-arm64' })
+    const f = await fixture({ platform: 'darwin', channel: 'mac-arm64', payload: [[4, 5], [6, 7]] })
     await f.coordinator.check()
     const payload = [[4, 5], [6, 7]]
     const filename = 'HeyBuddy-1.1.0-mac-arm64-self-signed.dmg'
@@ -525,8 +650,8 @@ describe('gateway update coordinator', () => {
       .mockResolvedValueOnce(checksumResponse(payload, filename))
 
     expect(await f.coordinator.download('1.1.0')).toEqual({ phase: 'ready', version: '1.1.0' })
-    expect(f.fetchImpl).toHaveBeenNthCalledWith(2, `${DEFAULT_COS_ROOT}/${filename}`, expect.objectContaining({ method: 'GET' }))
-    expect(f.fetchImpl).toHaveBeenNthCalledWith(3, `${DEFAULT_COS_ROOT}/${filename}.sha256`, expect.objectContaining({ method: 'GET' }))
+    expect(f.fetchImpl).toHaveBeenNthCalledWith(2, `${DEFAULT_COS_ROOT}/releases/1.1.0/${filename}`, expect.objectContaining({ method: 'GET' }))
+    expect(f.fetchImpl).toHaveBeenNthCalledWith(3, `${DEFAULT_COS_ROOT}/releases/1.1.0/${filename}.sha256`, expect.objectContaining({ method: 'GET' }))
     const written = await readFile(join(f.downloadDir, filename))
     expect([...written]).toEqual([4, 5, 6, 7])
     expect(f.states.filter(state => state.phase === 'verifying')).toEqual([
@@ -540,10 +665,10 @@ describe('gateway update coordinator', () => {
     expect((await readdir(f.downloadDir)).some(name => name.endsWith('.part'))).toBe(false)
   })
 
-  it('throttles repeated progress values, supports unknown content-length, and completes an empty installer body', async () => {
+  it('throttles repeated progress values, supports unknown content-length, and rejects an empty installer body', async () => {
     const filename = 'HeyBuddy-1.1.0-win-x64-unsigned.exe'
     const throttledChunks = [[1], [1], Array<number>(998).fill(9)]
-    const f = await fixture()
+    const f = await fixture({ payload: throttledChunks })
     await f.coordinator.check()
     f.fetchImpl
       .mockResolvedValueOnce(downloadResponse(throttledChunks, 1000))
@@ -556,7 +681,7 @@ describe('gateway update coordinator', () => {
       { phase: 'verifying', version: '1.1.0', percent: 100 },
     ])
 
-    const unknown = await fixture()
+    const unknown = await fixture({ payload: [[6, 6]] })
     await unknown.coordinator.check()
     unknown.fetchImpl
       .mockResolvedValueOnce(downloadResponse([[6, 6]]))
@@ -574,14 +699,14 @@ describe('gateway update coordinator', () => {
     empty.fetchImpl
       .mockResolvedValueOnce(downloadResponse([]))
       .mockResolvedValueOnce(checksumResponse([], filename))
-    expect(await empty.coordinator.download('1.1.0')).toEqual({ phase: 'ready', version: '1.1.0' })
-    expect((await readFile(join(empty.downloadDir, filename))).length).toBe(0)
+    expect(await empty.coordinator.download('1.1.0')).toMatchObject({ phase: 'error', failedOperation: 'download' })
+    expect(await readdir(empty.downloadDir)).toEqual([])
   })
 
   it('rejects .sha256 404, null body, digest mismatch, filename mismatch, multi-line, oversized (>4 KiB), and stalled stream timeout while removing .part', async () => {
     const filename = 'HeyBuddy-1.1.0-win-x64-unsigned.exe'
     const runFailure = async (shaResp: Response, expectedMsg: RegExp, timeoutMs = 5_000): Promise<void> => {
-      const f = await fixture({ timeoutMs })
+      const f = await fixture({ timeoutMs, payload: [[1, 2, 3]] })
       await f.coordinator.check()
       f.fetchImpl
         .mockResolvedValueOnce(downloadResponse([[1, 2, 3]], 3))
@@ -610,7 +735,7 @@ describe('gateway update coordinator', () => {
     await runFailure(new Response(stalledShaBody, { status: 200 }), /ETIMEDOUT/u, 40)
 
     // Stalled .sha256 request before headers arrive.
-    const shaHeaderTimeout = await fixture({ timeoutMs: 40 })
+    const shaHeaderTimeout = await fixture({ timeoutMs: 40, payload: [[1, 2, 3]] })
     await shaHeaderTimeout.coordinator.check()
     shaHeaderTimeout.fetchImpl
       .mockResolvedValueOnce(downloadResponse([[1, 2, 3]], 3))
@@ -620,7 +745,7 @@ describe('gateway update coordinator', () => {
     expect(await readdir(shaHeaderTimeout.downloadDir)).toEqual([])
 
     // Coordinator disposal mid-.sha256 fetch cascades through the linked parent signal.
-    const shaDisposed = await fixture({ timeoutMs: 5_000 })
+    const shaDisposed = await fixture({ timeoutMs: 5_000, payload: [[1, 2, 3]] })
     await shaDisposed.coordinator.check()
     let shaSignal: AbortSignal | undefined
     shaDisposed.fetchImpl
@@ -686,7 +811,7 @@ describe('gateway update coordinator', () => {
 
   it('awaits async launchInstaller before quit and skips quit if disposed mid-handoff', async () => {
     const order: string[] = []
-    const f = await fixture({ platform: 'darwin', channel: 'mac-arm64' })
+    const f = await fixture({ platform: 'darwin', channel: 'mac-arm64', payload: [[7]] })
     await f.coordinator.check()
     const filename = 'HeyBuddy-1.1.0-mac-arm64-self-signed.dmg'
     f.fetchImpl
@@ -703,7 +828,7 @@ describe('gateway update coordinator', () => {
     expect(order).toEqual(['launched', 'quit'])
 
     // Disposal mid-handoff prevents quit().
-    const f2 = await fixture({ platform: 'linux', channel: 'kylin-x64' })
+    const f2 = await fixture({ platform: 'linux', channel: 'kylin-x64', payload: [[8]] })
     await f2.coordinator.check()
     const debName = 'HeyBuddy-1.1.0-kylin-x64-unsigned.deb'
     f2.fetchImpl
@@ -754,7 +879,7 @@ describe('gateway update coordinator', () => {
     expect(await manualVis.coordinator.check(true)).toMatchObject({ phase: 'error', failedOperation: 'check' })
     expect(manualVis.states.length).toBe(afterAutomatic + 2)
 
-    const guards = await fixture()
+    const guards = await fixture({ payload: [[9]] })
     await expect(guards.coordinator.download('1.1.0')).rejects.toThrow(/no checked update/u)
     await expect(guards.coordinator.install('1.1.0')).rejects.toThrow(/not ready/u)
     await guards.coordinator.check()
@@ -843,7 +968,7 @@ describe('gateway update coordinator', () => {
         changes: ['Display release highlights before download'],
       }],
     }
-    const body = preReleaseBody('v1.1.0')
+    const body = preReleaseBody('v1.1.0', {}, [[1, 2], [3, 4]])
     ;(body.data as Record<string, unknown>).release_notes = notesPayload
     const f = await fixture({ release: () => jsonResponse(body) })
     const checked = await f.coordinator.check()
@@ -875,7 +1000,7 @@ describe('gateway update coordinator', () => {
 
   it('preserves revision for identical same-version polls and invalidates stale confirmations when URL or releaseNotes change', async () => {
     const makeBody = (signed: boolean, highlight: string): Record<string, unknown> => {
-      const body = preReleaseBody('v1.1.0')
+      const body = preReleaseBody('v1.1.0', {}, [[1, 2]])
       const data = body.data as {
         platforms: { id: string; files: { format: string; filename: string; url: string; available: boolean }[] }[]
         release_notes?: unknown

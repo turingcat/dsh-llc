@@ -221,7 +221,9 @@ describe('OA sidecar Windows 7 pydantic_core shim', () => {
         targets: { [target]: [{ url: `https://unused.invalid/${target}.whl`, sha256: wheelHash }] },
       }))
 
-      const compile = async (dllContent: string): Promise<{ digest: string; defText: string }> => {
+      const compile = async (
+        dllContent: string, shared?: { root: string; commit: string },
+      ): Promise<{ digest: string; defText: string }> => {
         await writeFile(join(payload, 'runtime.json'), JSON.stringify({ payloadDigest: 'base-runtime' }))
         let capturedDef = ''
         await prepareOaSidecar({
@@ -229,6 +231,7 @@ describe('OA sidecar Windows 7 pydantic_core shim', () => {
           payload,
           cache,
           target,
+          ...(shared === undefined ? {} : { shared }),
           compileShim: (request) => {
             expect(request.name).toBe('dshpc')
             expect(request.arch).toBe(expectedArch)
@@ -257,6 +260,20 @@ describe('OA sidecar Windows 7 pydantic_core shim', () => {
 
       const second = await compile('dshpc-dll-v2')
       expect(second.digest).not.toBe(first.digest)
+
+      const shared = { root: join(root, 'shared'), commit: 'a'.repeat(40) }
+      const rc = await compile('shared-dll', shared)
+      expect(rc.defText).toContain('LIBRARY dshpc')
+      await writeFile(join(pydanticDir, 'dshpc.dll'), 'per-package-signature')
+      const stable = await compile('must-not-recompile', shared)
+      expect(stable.defText).toBe('')
+      expect(stable.digest).toBe(rc.digest)
+      expect(await readFile(join(pydanticDir, 'dshpc.dll'), 'utf8')).toBe('shared-dll')
+      const [key] = await readdir(shared.root)
+      await writeFile(join(shared.root, key!, 'payload', 'oa-sidecar', 'run.py'), 'tampered')
+      await expect(compile('untrusted', shared)).rejects.toThrow('integrity mismatch')
+      await writeFile(join(source, 'run.py'), 'updated')
+      expect((await compile('new-dll', shared)).digest).not.toBe(rc.digest)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

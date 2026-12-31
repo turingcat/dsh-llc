@@ -313,3 +313,19 @@ describe('Desktop extension environment settings', () => {
     })
   })
 })
+
+it.each([
+  ['win32', '.env.windows'], ['linux', '.env.linux'], ['darwin', '.env.macos.self-signed'],
+] as const)('takes the gateway choice only from the %s packaging file', async (platform, name) => {
+  await withDirectory(async (directory) => {
+    const options = { selfSigned: platform === 'darwin' }
+    const file = join(directory, name)
+    const parent = { DSH_DESKTOP_UPDATE_CHANNEL: 'stable' }
+    await writeFile(file, '')
+    expect(loadDesktopPackageEnvironment(platform, parent, directory, options).DSH_DESKTOP_UPDATE_CHANNEL).toBeUndefined()
+    await writeFile(file, 'DSH_DESKTOP_UPDATE_CHANNEL=test')
+    expect(() => loadDesktopPackageEnvironment(platform, parent, directory, options)).toThrow('requires DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN')
+    await writeFile(file, 'DSH_DESKTOP_UPDATE_CHANNEL=test\nDSH_DESKTOP_GATEWAY_UPDATE_ORIGIN=https://gateway.example.com')
+    expect(loadDesktopPackageEnvironment(platform, parent, directory, options).DSH_DESKTOP_UPDATE_CHANNEL).toBe('test')
+  })
+})
