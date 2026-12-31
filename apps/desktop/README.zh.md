@@ -303,7 +303,7 @@ macOS 在安装准备阶段等待产品主窗口退出全屏，再显示重启�
 
 配置 `DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN` 后，六个目标（`win-x64`、`win7-x64`、`win7-ia32`、`mac-arm64`、`kylin-x64`、`kylin-arm64`）在**设置 → 通用设置 → 版本与更新**中提供稳定版和测试版。离线首次启动时，正式包默认 `stable`，RC 包默认 `test`。旧版自动初始化的 `updates.channel` 属于普通更新器。用户在网关模式下选定的 `updates.gatewayChannel` 保存在本机 `desktop/settings.json` 中，跨账号和升级生效。切换会取消旧请求、清理安装缓存、撤销旧确认并立即检查。安装确认期间无法切换。渠道版本较低时会提示保留当前版本。
 
-桌面通过 `GET /api/desktop/pre-release?channel=<stable|test>&version=<当前版本>` 同时获取更新和 `data.release_notes`。仅当网关允许更新、渠道与版本及平台文件名匹配、目标 SemVer 更高时才提供下载。安装包来自 `stable/releases/<version>/` 或 `rc/releases/<version>/`。下载到 `<userData>/gateway-updates/` 后，桌面核对大小、网关 SHA-256 和同名 `.sha256`（单条记录，最多 4 KiB），并在安装前复核摘要。Windows 启动 NSIS 安装程序，macOS 和麒麟分别打开 `.dmg` 和 `.deb`。
+桌面通过 `GET /api/desktop/pre-release?channel=<stable|test>&version=<当前版本>` 同时获取更新和 `data.release_notes`。仅当网关允许更新、渠道与版本及平台文件名匹配、目标 SemVer 更高时才提供下载。安装包来自 `stable/releases/<version>/` 或 `rc/releases/<version>/`。下载到 `<userData>/gateway-updates/` 后，桌面核对大小、网关 SHA-256 和同名 `.sha256`（单条记录，最多 4 KiB），在停止 Host 前和交给安装程序前各复核一次摘要。文件丢失或被修改时，旧确认失效，用户可从更新入口重新下载。Windows 启动 NSIS 安装程序，macOS 和麒麟分别打开 `.dmg` 和 `.deb`。
 
 <a id="local-desktop-settings"></a>
 

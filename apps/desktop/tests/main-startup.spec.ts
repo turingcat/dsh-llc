@@ -590,7 +590,8 @@ describe('desktop main startup', () => {
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
     expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'test', olderVersion: '1.3.0-rc.8' })
     expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
-      message: expect.stringContaining('Test · Version 1.3.0-rc.8 is older.'), detail: 'Current version: 1.3.0',
+      message: 'Test · Version 1.3.0-rc.8 is older. Your current version will stay installed until a newer release is available.',
+      detail: 'Current version: 1.3.0',
     }))
   })
 
@@ -2863,7 +2864,9 @@ describe('desktop main startup', () => {
     disposal.resolve()
   })
 
-  it.each([false, true])('restores a cleanly stopped Host after installer failure and retains mandatory blocking: %s', async (mandatory) => {
+  it.each([
+    [false, 'install'], [true, 'install'], [false, 'download'], [true, 'download'],
+  ] as const)('restores a cleanly stopped Host with mandatory blocking %s after a late %s failure', async (mandatory, failedOperation) => {
     if (mandatory) {
       harness.embeddedPolicy = { origin: 'https://policy.example.com', allowedPageOrigins: ['https://downloads.example.com'] }
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 40005, data: {
@@ -2880,7 +2883,7 @@ describe('desktop main startup', () => {
     await expect(preparing).resolves.toBe(true)
     harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
     const restarted = harness.nextHostStart()
-    harness.publishUpdate({ phase: 'error', version: '1.0.1-nightly.1', failedOperation: 'install', message: 'Installer failed' })
+    harness.publishUpdate({ phase: 'error', version: '1.0.1-nightly.1', failedOperation, message: 'Installer failed' })
     await restarted
     const replacement = harness.hosts[1]!
     replacement.url = 'http://127.0.0.1:3099/?token=replacement'

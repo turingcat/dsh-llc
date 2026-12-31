@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { GatewayUpdateFetch } from '../src/gateway-update.ts'
 import type { DesktopUpdateState } from '../src/ipc.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 
@@ -134,8 +135,8 @@ function gatedStream(first: Uint8Array[]): { body: ReadableStream<Uint8Array>; r
 interface Fixture {
   coordinator: InstanceType<typeof GatewayUpdateCoordinator>
   states: DesktopUpdateState[]
-  fetchImpl: ReturnType<typeof vi.fn>
-  beforeRestart: ReturnType<typeof vi.fn>
+  fetchImpl: ReturnType<typeof vi.fn<GatewayUpdateFetch>>
+  beforeRestart: ReturnType<typeof vi.fn<() => Promise<boolean>>>
   launchInstaller: ReturnType<typeof vi.fn>
   quit: ReturnType<typeof vi.fn>
   downloadDir: string
@@ -163,7 +164,7 @@ async function fixture(options: {
 } = {}): Promise<Fixture> {
   const downloadDir = await mkdtemp(join(tmpdir(), 'gateway-update-'))
   directories.push(downloadDir)
-  const fetchImpl = vi.fn(async () => options.release?.() ?? jsonResponse(preReleaseBody('v1.1.0', {}, options.payload)))
+  const fetchImpl = vi.fn<GatewayUpdateFetch>(async () => options.release?.() ?? jsonResponse(preReleaseBody('v1.1.0', {}, options.payload)))
   const beforeRestart = vi.fn<() => Promise<boolean>>(async () => true)
   const launchInstaller = vi.fn<() => Promise<void> | void>()
   const quit = vi.fn()
@@ -487,7 +488,9 @@ describe('gateway update coordinator', () => {
     await f.coordinator.check()
     f.fetchImpl.mockResolvedValueOnce(downloadResponse([[4]], 1))
       .mockResolvedValueOnce(checksumResponse([[4]], 'HeyBuddy-1.3.0-rc.8-win-x64-unsigned.exe'))
-    expect(await f.coordinator.download('1.3.0-rc.8')).toMatchObject({ phase: 'error', message: expect.stringMatching(/checksum mismatch/u) })
+    const mismatch = await f.coordinator.download('1.3.0-rc.8')
+    expect(mismatch.phase).toBe('error')
+    expect(mismatch.message).toMatch(/checksum mismatch/u)
     expect(await readdir(f.downloadDir)).toEqual([])
     await expect(f.coordinator.install('1.3.0-rc.8')).rejects.toThrow('not ready')
   })
@@ -522,7 +525,9 @@ describe('gateway update coordinator', () => {
     const f = await fixture({ timeoutMs: 40, release: () => jsonResponse(body) })
     expect((await f.coordinator.check()).releaseNotes).toBeUndefined()
     f.fetchImpl.mockImplementationOnce(() => new Promise<Response>(() => {}))
-    expect(await f.coordinator.download('1.1.0')).toMatchObject({ phase: 'error', message: expect.stringMatching(/ETIMEDOUT/u) })
+    const timeout = await f.coordinator.download('1.1.0')
+    expect(timeout.phase).toBe('error')
+    expect(timeout.message).toMatch(/ETIMEDOUT/u)
   })
 
   it('cancels a stalled download, rejects the old confirmation and retains the channel on save failure', async () => {
@@ -543,24 +548,52 @@ describe('gateway update coordinator', () => {
     expect(f.launchInstaller).not.toHaveBeenCalled()
   })
 
-  it('checks cached bytes at handoff, blocks switches during confirmation and deletes retired installers', async () => {
+  it.each(['changed', 'deleted', 'during confirmation'])('discards a cache entry %s and allows a fresh download', async (fault) => {
+    const f = await fixture()
+    const filename = 'HeyBuddy-1.1.0-win-x64-unsigned.exe'
+    const path = join(f.downloadDir, filename)
+    const download = async () => {
+      f.fetchImpl.mockResolvedValueOnce(downloadResponse([[4]], 1)).mockResolvedValueOnce(checksumResponse([[4]], filename))
+      expect((await f.coordinator.download('1.1.0')).phase).toBe('ready')
+    }
+    await f.coordinator.check()
+    await download()
+    if (fault === 'deleted') await rm(path)
+    if (fault === 'changed') await writeFile(path, new Uint8Array([5]))
+    if (fault === 'during confirmation') {
+      f.beforeRestart.mockImplementationOnce(async () => {
+        await expect(f.coordinator.switchChannel('test', async () => {})).rejects.toThrow('in progress')
+        await writeFile(path, 'replacement')
+        return true
+      })
+    }
+    const previous = f.coordinator.revision
+    const install = f.coordinator.install('1.1.0', previous)
+    await expect(f.coordinator.switchChannel('test', async () => {})).rejects.toThrow('in progress')
+    expect(await install).toMatchObject({ phase: 'error', failedOperation: 'download', version: '1.1.0' })
+    expect(f.beforeRestart).toHaveBeenCalledTimes(fault === 'during confirmation' ? 1 : 0)
+    expect(f.launchInstaller).not.toHaveBeenCalled()
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await download()
+    await expect(f.coordinator.install('1.1.0', previous)).rejects.toThrow('not ready')
+    expect((await f.coordinator.install('1.1.0')).phase).toBe('installing')
+    expect(f.launchInstaller).toHaveBeenCalledExactlyOnceWith(path)
+  })
+
+  it('removes a verified download on a channel switch and blocks installation while saving', async () => {
     const f = await fixture()
     const filename = 'HeyBuddy-1.1.0-win-x64-unsigned.exe'
     await f.coordinator.check()
     f.fetchImpl.mockResolvedValueOnce(downloadResponse([[4]], 1)).mockResolvedValueOnce(checksumResponse([[4]], filename))
     await f.coordinator.download('1.1.0')
-    const path = join(f.downloadDir, filename)
-    await writeFile(path, 'changed')
-    const confirm = Promise.withResolvers<boolean>()
-    f.beforeRestart.mockReturnValueOnce(confirm.promise)
-    const install = f.coordinator.install('1.1.0')
-    await expect(f.coordinator.switchChannel('test', async () => {})).rejects.toThrow('in progress')
-    confirm.resolve(true)
-    expect(await install).toMatchObject({ phase: 'error', failedOperation: 'install' })
-    expect(f.launchInstaller).not.toHaveBeenCalled()
-    await f.coordinator.switchChannel('test', async () => {})
-    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    const saved = Promise.withResolvers<undefined>()
+    const change = f.coordinator.switchChannel('test', () => saved.promise)
     await expect(f.coordinator.install('1.1.0')).rejects.toThrow('not ready')
+    saved.resolve(undefined)
+    await change
+    await expect(readFile(join(f.downloadDir, filename))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(f.coordinator.install('1.1.0')).rejects.toThrow('not ready')
+    expect(f.launchInstaller).not.toHaveBeenCalled()
   })
 
   it.each([

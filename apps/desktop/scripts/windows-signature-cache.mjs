@@ -14,6 +14,20 @@ export async function signatureCacheIdentity(files) {
   return digest(JSON.stringify(await Promise.all(files.map(async path => digest(await regularFile(path))))))
 }
 
+/**
+ * Identify the current Authenticode certificate, tools and timestamp policy.
+ * @param {string} certificateFile Public signing certificate.
+ * @param {string} signTool Configured SignTool executable.
+ * @returns {Promise<string>} Signing policy shared by the runtime and installer caches.
+ */
+export async function windowsSigningPolicyIdentity(certificateFile, signTool) {
+  return signatureCacheIdentity([
+    await realpath(certificateFile), await realpath(signTool),
+    join(import.meta.dirname, 'windows-sign.cmd'), join(import.meta.dirname, 'windows-sign.mjs'),
+    join(import.meta.dirname, 'windows-timestamp.mjs'),
+  ])
+}
+
 async function regularFile(path) {
   const stat = await lstat(path)
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`signature cache: expected regular file: ${path}`)

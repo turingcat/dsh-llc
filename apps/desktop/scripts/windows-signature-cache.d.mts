@@ -18,6 +18,14 @@ export interface WindowsSignatureCacheOptions {
  */
 export function signatureCacheIdentity(files: readonly string[]): Promise<string>
 
+/**
+ * Identify the current Authenticode certificate, tools and timestamp policy.
+ * @param certificateFile Public signing certificate.
+ * @param signTool Configured SignTool executable.
+ * @returns Signing policy shared by the runtime and installer caches.
+ */
+export function windowsSigningPolicyIdentity(certificateFile: string, signTool: string): Promise<string>
+
 /** Counters include failed attempts; times sum per-file work. Verification covers restored and newly signed files; restore time includes its verification and staging cleanup. */
 export interface WindowsSignatureCacheSummary {
   root: string

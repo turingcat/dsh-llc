@@ -17,6 +17,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, rename, rm, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { app, shell } from 'electron'
 import { gt, lt } from 'semver'
 import { gatewayReleaseChannel, type GatewayReleaseChannel } from './update-channel.ts'
@@ -677,25 +678,38 @@ export class GatewayUpdateCoordinator {
     this.installOperation ??= Promise.resolve().then(async () => {
       this.setState({ phase: 'installing', version, ...this.releaseNotesField() })
       try {
+        await this.verifyInstaller(release)
         if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version, ...this.releaseNotesField() })
         this.assertLive()
-        this.downloaded = false
-        const hash = createHash('sha256')
-        for await (const chunk of createReadStream(this.installerPath)) hash.update(chunk)
-        this.assertLive()
-        if (hash.digest('hex') !== release.sha256 || !gt(version, this.currentVersion())) {
-          throw new Error('gateway update: installer or installed version changed')
-        }
-        this.downloaded = true
+        // The file can change while the confirmation is open or the Host is stopping.
+        await this.verifyInstaller(release)
         await this.launchInstaller(this.installerPath)
         this.assertLive()
         this.quit()
         return this.current
       } catch (error) {
-        return this.setState(this.failure(error, 'install'))
+        return this.setState(this.failure(error, this.downloaded ? 'install' : 'download'))
       }
     }).finally(() => { this.installOperation = undefined })
     return this.installOperation
+  }
+
+  private async verifyInstaller(release: GatewayDesktopRelease): Promise<void> {
+    try {
+      const hash = createHash('sha256')
+      await pipeline(createReadStream(this.installerPath), hash)
+      if (hash.digest('hex') !== release.sha256 || !gt(release.version, this.currentVersion())) {
+        throw new Error('gateway update: installer or installed version changed')
+      }
+    } catch (error) {
+      this.downloaded = false
+      this.generation++
+      const retired = this.installerPath
+      this.installerPath = ''
+      await rm(retired, { force: true })
+      throw error
+    }
+    this.assertLive()
   }
 
   /** Prevent pending network operations from publishing into closed UI. */
@@ -851,9 +865,7 @@ export class GatewayUpdateCoordinator {
         abortRace.cleanup()
         await handle.close()
       }
-      if (controller.signal.aborted) {
-        throw abortReasonToError(controller.signal.reason)
-      }
+      controller.signal.throwIfAborted()
       this.assertLive()
       if (total !== undefined && received !== total) {
         throw new Error(`gateway update: download was truncated (${String(received)} of ${String(total)} bytes)`)
@@ -884,9 +896,7 @@ export class GatewayUpdateCoordinator {
         shaAbort.cleanup()
       }
 
-      if (controller.signal.aborted) {
-        throw abortReasonToError(controller.signal.reason)
-      }
+      controller.signal.throwIfAborted()
       this.assertLive()
       await rename(partPath, finalPath)
       if (controller.signal.aborted) return { phase: 'idle' }

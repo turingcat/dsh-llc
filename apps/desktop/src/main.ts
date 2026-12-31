@@ -840,12 +840,13 @@ async function main(): Promise<void> {
     // @date 2026-12-24
     if (state.phase === 'available') presentUpdateAnnouncement()
     if (state.phase === 'error' && state.failedOperation !== 'check' && state.failedOperation !== 'configuration') {
-      if (state.failedOperation === 'install' && fileDragStopped && !quitting) {
+      const recoveringInstall = state.failedOperation === 'install' || updateStoppedHost
+      if (recoveringInstall && fileDragStopped && !quitting) {
         fileDragCleanups.add(installFileDrag())
         fileDragStopped = false
       }
-      const restoreHost = state.failedOperation === 'install' && updateStoppedHost && !quitting
-      if (state.failedOperation === 'install' && !quitting) {
+      const restoreHost = updateStoppedHost && !quitting
+      if (recoveringInstall && !quitting) {
         operationReportsStopping = shuttingDown
         operationReportStop = undefined
       }

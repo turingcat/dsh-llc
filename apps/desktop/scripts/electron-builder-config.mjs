@@ -26,7 +26,9 @@ import { gatewayPackageIdentity, resolveDesktopBuildVersion } from './desktop-bu
 import { resolveDesktopPolicyEnvironment, validateDesktopPolicyConfig } from './desktop-policy-environment.mjs'
 import { desktopTargetBuildPaths, desktopTargetPlatform, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
-import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
+import { inspectWindowsRuntimeSignature, preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
+import { createCachedSigner, windowsSigningPolicyIdentity } from './windows-signature-cache.mjs'
+import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
 import { recordPackagingEvent } from './packaging-run.mjs'
 import { isMacOSSelfSigned, resolveMacOSCodeSigningEnvironment } from './macos-self-signed.mjs'
@@ -175,7 +177,25 @@ export function createElectronBuilderConfig(
         rmSync(installerLogConfigPath, { force: true })
       }
       if (windowsSigner !== undefined) {
-        await windowsSigner({ path: join(installerUiDir, 'window-frame.dll'), hash: 'sha256', isNest: false })
+        const frame = { path: join(installerUiDir, 'window-frame.dll'), hash: 'sha256', isNest: false }
+        if (env.DSH_DESKTOP_PREBUILT_INSTALLER_UI === '1') {
+          const runDirectory = env.DSH_DESKTOP_PACKAGING_RUN_DIR
+          if (!runDirectory) throw new Error('Windows installer signing requires a supervised packaging run')
+          await readFile(join(runDirectory, 'run.json'))
+          const root = resolveWindowsSignatureCacheDirectory(env)
+          await prepareWindowsSignatureCacheDirectory(root)
+          const certificate = env.DSH_DESKTOP_WINDOWS_CER_FILE
+          const policy = await windowsSigningPolicyIdentity(certificate, env.DSH_DESKTOP_WINDOWS_SIGNTOOL)
+          const cached = createCachedSigner({
+            root, identity: 'window-frame.dll:' + buildTarget + ':' + policy,
+            thumbprint: new X509Certificate(await readFile(certificate)).fingerprint.replaceAll(':', ''),
+            sign: windowsSigner, inspect: inspectWindowsRuntimeSignature,
+            record: event => recordPackagingEvent(runDirectory, event),
+          })
+          await cached(frame)
+        } else {
+          await windowsSigner(frame)
+        }
       }
       // A falsy result tells electron-builder to omit its production node_modules collection.
       return true

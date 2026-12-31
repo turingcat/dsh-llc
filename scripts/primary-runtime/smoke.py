@@ -5,6 +5,7 @@ import importlib.metadata
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -29,8 +30,14 @@ from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
 
+def runtime_bytecode():
+    """Track only the bundled interpreter, outside the disposable virtual environment."""
+    return {path: path.stat().st_mtime_ns for path in Path(sys.base_prefix).rglob("*.pyc")}
+
+
 def check_interpreters():
     """Exercise command aliases, child execution and a pip-enabled virtual environment."""
+    before = runtime_bytecode()
     executable = Path(sys.executable)
     names = [executable.name] if sys.platform == "win32" else ["python", "python3", f"python{sys.version_info.major}.{sys.version_info.minor}"]
     for name in names:
@@ -46,11 +53,17 @@ def check_interpreters():
     if importlib.util.find_spec("venv") is not None:
         with tempfile.TemporaryDirectory(prefix="dsh python venv ") as directory:
             environment = Path(directory) / "environment"
-            subprocess.run([str(executable.with_name(names[0])), "-I", "-B", "-m", "venv", str(environment)], check=True, timeout=60)
+            # venv starts ensurepip without forwarding -B or -I to its child interpreter.
+            subprocess.run(
+                [str(executable.with_name(names[0])), "-I", "-B", "-m", "venv", str(environment)],
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, check=True, timeout=60,
+            )
             python = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
             subprocess.run([str(python), "-I", "-B", "-c", "import sys; assert sys.prefix != sys.base_prefix"], check=True, timeout=30)
             if importlib.util.find_spec("pip") is not None:
                 subprocess.run([str(python), "-I", "-B", "-m", "pip", "check"], check=True, timeout=30)
+
+    assert runtime_bytecode() == before, "interpreter smoke changed bundled Python bytecode"
 
 
 def main():

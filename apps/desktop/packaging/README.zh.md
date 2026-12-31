@@ -71,7 +71,7 @@ production 发布使用产品版本本身，不传 `--build-version`。上传完
 
 普通更新器的安装包独立于版本和发布环境内置 `DSH_DESKTOP_UPDATE_CHANNEL`（默认 `stable`，也可选择 `develop` 或 `nightly`）作为包内渠道标记；运行时由[桌面设置](../README.zh.md#local-desktop-settings)选择渠道。未保存渠道时，develop 包默认使用 `develop`，其他包默认使用 `stable`，仅 `nightly` 要求解锁资格，发布工作流也独立于该包内标记选择发布目标渠道。操作人员独立于版本后缀选择目标渠道；三个渠道均接受正式版本和预发布版本。稳定产品可生成 `-test.<date>.<sequence>` 构建，但该版本低于稳定基准，不能升级已安装的更高版本。保持自动降级关闭；稳定修复版需要提升产品版本。CI 版本选择与发布见 [CI 发布](../publishing/ci/README.zh.md#package-and-publish)。
 
-网关双包使用同一工作树、同一目标底座和同一 Sidecar 源串行执行两次 `package -- <target> --base-bundle <archive> --build-version <version> --tag-version`。目标 dotenv 配置 `DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN` 和 `DSH_DESKTOP_UPDATE_CHANNEL`，RC 选 `test`，正式候选选 `stable`。每轮先归档输出，再仅清理该轮产物目录。保留目标目录以复用签名前的 Sidecar、Windows 安装器资源和原生依赖。Windows 第四段版本号使用 RC 序号，正式版用 65535。macOS 的构建号对 RC 使用 `fc` 后缀。DEB 对 RC 使用 `~rc.N`。两个包保留各自完整的 SemVer 和更新渠道，应用 ID 相同。
+网关双包使用同一工作树、同一目标底座和同一 Sidecar 源串行执行两次 `package -- <target> --base-bundle <archive> --build-version <version> --tag-version`。目标 dotenv 配置 `DSH_DESKTOP_GATEWAY_UPDATE_ORIGIN` 和 `DSH_DESKTOP_UPDATE_CHANNEL`，RC 选 `test`，正式候选选 `stable`。每轮先归档输出，再仅清理该轮产物目录。保留目标目录以复用签名前的 Sidecar、Windows 安装器资源和原生依赖。网关封装只从目标配置文件读取渠道，忽略启动进程的同名环境变量。普通发布器独立处理渠道设置。Windows 签名包仅在输入、目标、签名证书和工具一致时复用预编译 `window-frame.dll` 的签名，并在恢复时核对时间戳和签名者。底座导出和封装均检查启用 pip 的虚拟环境，禁止向载荷写入 Python 字节码。macOS 先对运行时二进制文件签名并验证，再生成 `desktop-runtime.json`。自签和多架构文件每轮重新签名，需先验证两轮原件签名与描述文件，再使用副本比较载荷。Windows 第四段版本号使用 RC 序号，正式版用 65535。macOS 的构建号对 RC 使用 `fc` 后缀。DEB 对 RC 使用 `~rc.N`。两个包保留各自完整的 SemVer 和更新渠道，应用 ID 相同。
 
 <a id="configuration-and-local-builds"></a>
 
